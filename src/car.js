@@ -1,7 +1,7 @@
 // Roadster assembly: faceted body + wheels + pop-up rear wing + lamps + flight thrusters.
 // Points +z, sits on y = 0.
 import * as THREE from 'three';
-import { createBodyGeometry, CAR_DIMENSIONS } from './car-body.js';
+import { createBodyGeometry, extractDoorGeometry, CAR_DIMENSIONS } from './car-body.js';
 import { createBodyMaterial, REAR_THRUSTERS } from './car-paint.js';
 import { createWheel } from './car-wheels.js';
 
@@ -9,6 +9,7 @@ const HEAD_GLOW = Object.freeze([[0.65, 0.51, 2.08], [-0.65, 0.51, 2.08]]);
 const TAIL_GLOW = Object.freeze([[0.7, 0.81, -2.22], [-0.7, 0.81, -2.22], [0, 0.81, -2.22]]);
 const HOVER_NOZZLES = Object.freeze([[0.8, 0.74], [-0.8, 0.74], [0.8, -0.8], [-0.8, -0.8]]);
 const MAX_STEER_ANGLE = 0.42;
+const DOOR_HINGE = Object.freeze([0.56, 1.12, 0.46]); // roof rail above the A-pillar: the door swings up and forward
 const WING = Object.freeze({ span: 1.72, chord: 0.34, stowedY: 0.932, lift: 0.3, z: -1.98 });
 
 function glowTexture() {
@@ -112,7 +113,7 @@ function makeWing(paint) {
 
 /**
  * Build the roadster.
- * @returns {{ root: THREE.Group,
+ * @returns {{ root: THREE.Group, setDoor: (open:number) => void,
  *   update: (s: {speed:number, steer:number, flying:boolean, boost:boolean, braking:boolean, night:number, dt:number}) => void }}
  */
 export function createRoadster() {
@@ -127,6 +128,25 @@ export function createRoadster() {
   const panelPaint = new THREE.MeshPhysicalMaterial({ color: 0xd6d8da, metalness: 0.4, roughness: 0.4, clearcoat: 0.35, clearcoatRoughness: 0.25 });
   const wing = makeWing(panelPaint);
   chassis.add(body, wing.group);
+
+  // Driver's door: a copy of that part of the shell on a hinge. Hidden while shut (the body shows it).
+  const doorPaint = createBodyMaterial();
+  const doorPivot = new THREE.Group();
+  doorPivot.position.set(...DOOR_HINGE);
+  const door = new THREE.Mesh(extractDoorGeometry(body.geometry), doorPaint.material);
+  door.position.set(...DOOR_HINGE).negate();
+  door.castShadow = true;
+  doorPivot.add(door);
+  doorPivot.visible = false;
+  chassis.add(doorPivot);
+
+  /** @param {number} open 0 = shut, 1 = fully open */
+  function setDoor(open) {
+    const ajar = open > 0.002;
+    doorPivot.visible = ajar;
+    paint.uniforms.uDoor.value = ajar ? 1 : 0;
+    doorPivot.rotation.set(0, -0.32 * open, 1.12 * open);
+  }
 
   const glowMap = glowTexture();
   const headGlow = makeGlows(HEAD_GLOW, 0xcfe6ff, 0.26, glowMap);
@@ -221,5 +241,5 @@ export function createRoadster() {
     beam.intensity = night * 260;
   }
 
-  return { root, update };
+  return { root, update, setDoor };
 }

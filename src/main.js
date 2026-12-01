@@ -6,13 +6,14 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 
 import { PROFILE, CATEGORIES, HUBS, LANDMARKS, SKILLS } from './data.js';
-import { PLANET_RADIUS, latLonToVec, vecToLatLon, headingVec, chartFrame, arcDistance } from './geo.js';
+import { PLANET_RADIUS, latLonToVec, vecToLatLon, headingVec, chartFrame } from './geo.js';
 import { createCarState, stepCar, resolveCollisions, nearestLandmark, autopilotDriveInput } from './physics.js';
 import { loadLandRings, buildEarthData } from './earth.js';
 import { createPlanet } from './planet.js';
 import { buildDistricts } from './districts.js';
 import { buildLandmarks } from './landmarks.js';
 import { createRoadster } from './car.js';
+import { createDriver, playBoarding } from './driver.js';
 import { createControls } from './controls.js';
 import { createHud, buildResume } from './hud.js';
 
@@ -22,6 +23,7 @@ const MAX_DT = 0.05;
 const HOVER_HEIGHT = 1;
 const ROAD_CLEARANCE = 0.04;
 const ALTITUDE_SCALE_UNIT = 260; // the car is drawn larger the higher it flies, so it never becomes a speck
+const START_SPOT = Object.freeze({ hub: 'vancouver', at: [7, -8], bearing: 300 }); // parked beside the first beacon
 const INTRO = Object.freeze({ lat: 40, lon: -133, bearing: 50, altitude: 1150 });
 const TARGET_FRAME_MS = 1000 / 50;
 const RESTORE_FRAME_MS = 18.5; // just above a 60 Hz display's 16.7 ms, so quality can come back
@@ -127,6 +129,9 @@ async function startGame() {
   const beacons = buildLandmarks(scene, landmarks, hubs, CATEGORIES);
   const roadster = createRoadster();
   scene.add(roadster.root);
+  const driver = createDriver();
+  driver.group.visible = false;
+  roadster.root.add(driver.group);
 
   const introP = latLonToVec(INTRO.lat, INTRO.lon);
   let car = { ...createCarState(introP, headingVec(introP, INTRO.bearing)), alt: INTRO.altitude, flying: true };
@@ -142,7 +147,6 @@ async function startGame() {
   const hud = createHud({
     landmarks, hubs, categories: CATEGORIES, miniRings: earth.miniRings,
     onNavigate: (id) => {
-      if (mode !== 'drive') beginDrive();
       autopilotTarget = id;
       toggleMenu(false);
     },
@@ -162,9 +166,27 @@ async function startGame() {
     },
   );
 
+  let boardingTime = 0;
+
+  /** Cut from orbit to the car parked in Burnaby, where Pranay walks up and gets in. */
   function beginDrive() {
+    if (mode !== 'intro') return;
+    const hub = hubs.find((h) => h.id === START_SPOT.hub);
+    const spot = chartFrame(hub.p, START_SPOT.at[0], START_SPOT.at[1]).position;
+    car = createCarState(spot, headingVec(spot, START_SPOT.bearing));
+    camFwd.set(...car.f);
+    mode = 'boarding';
+    boardingTime = 0;
+    firstFrame = true;
+    document.body.classList.add('is-boarding', 'is-cut');
+    setTimeout(() => document.body.classList.remove('is-cut'), 150);
+  }
+
+  function finishBoarding() {
     mode = 'drive';
-    autopilotTarget = 'about'; // the intro ends with a descent from orbit to the start beacon
+    roadster.setDoor(0);
+    driver.group.visible = false;
+    document.body.classList.remove('is-boarding');
     document.body.classList.add('is-driving');
     controls.setEnabled(true);
   }
@@ -193,7 +215,11 @@ async function startGame() {
 
   function updateCamera(dt, time, scale) {
     let desired;
-    if (mode === 'intro') {
+    if (mode === 'boarding') {
+      // A fixed three-quarter view of the driver's side while he gets in.
+      desired = carPos.clone().addScaledVector(left, 6.2).addScaledVector(fwd, 4.6).addScaledVector(up, 2.0);
+      lookAt.copy(carPos).addScaledVector(left, 0.7).addScaledVector(up, 0.85);
+    } else if (mode === 'intro') {
       const a = time * 0.1 + 2.4;
       desired = carPos.clone().addScaledVector(left, Math.cos(a) * 10.5 * scale).addScaledVector(fwd, Math.sin(a) * 10.5 * scale).addScaledVector(up, 8.5 * scale);
       lookAt.copy(carPos).addScaledVector(up, 0.4 * scale);
@@ -231,8 +257,12 @@ async function startGame() {
     const input = mode !== 'drive' ? idle : autopilotTarget ? autopilotDrive(car) : manual;
     if (mode === 'drive') {
       const stepped = stepCar(car, input, dt, { floor: overLand ? 0 : HOVER_HEIGHT });
-      const district = districts.colliders.find((c) => arcDistance(stepped.p, c.origin) < c.radius) ?? null;
-      car = resolveCollisions(stepped, district);
+      // Hubs can overlap (Seattle sits inside Metro Vancouver's region), so check every district.
+      car = districts.colliders.reduce((state, district) => resolveCollisions(state, district), stepped);
+    }
+    if (mode === 'boarding') {
+      boardingTime += dt;
+      if (playBoarding(driver, roadster.setDoor, boardingTime)) finishBoarding();
     }
     const hovering = !overLand && !car.flying && car.alt <= HOVER_HEIGHT + 0.3;
     const active = mode === 'drive' && car.alt < CARD_MAX_ALTITUDE ? nearestLandmark(car.p, landmarks, CARD_RANGE) : null;
@@ -256,6 +286,7 @@ async function startGame() {
     });
     nightLevel = lighting.night;
     districts.setNight(lighting.night);
+    districts.update(time, car.p);
     renderer.toneMappingExposure = 1 + lighting.night * 0.45;
     roadster.update({
       speed: car.speed, steer: input.steer, flying: car.flying || hovering || mode === 'intro',
@@ -289,6 +320,7 @@ async function startGame() {
       teleport(latDeg, lonDeg, alt = 0, bearing = 0) {
         const p = latLonToVec(latDeg, lonDeg);
         car = { ...createCarState(p, headingVec(p, bearing)), alt, flying: alt > 0 };
+        if (mode === 'boarding') finishBoarding();
         mode = 'drive';
         autopilotTarget = null;
         firstFrame = true; // snap the camera instead of flying it across the planet
@@ -296,7 +328,7 @@ async function startGame() {
         document.body.classList.add('is-driving');
         controls.setEnabled(true);
       },
-      goto(id) { mode = 'drive'; document.body.classList.add('is-driving'); controls.setEnabled(true); autopilotTarget = id; },
+      goto(id) { if (mode === 'boarding') finishBoarding(); mode = 'drive'; document.body.classList.add('is-driving'); controls.setEnabled(true); autopilotTarget = id; },
     };
   }
 

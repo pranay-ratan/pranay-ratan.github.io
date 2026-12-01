@@ -2,7 +2,7 @@
 // black cladding, panel seams, light bars and thruster ports procedurally from the car's own
 // coordinates, so every edge stays razor sharp at any zoom (no textures).
 import * as THREE from 'three';
-import { CAR_DIMENSIONS } from './car-body.js';
+import { CAR_DIMENSIONS, DOOR } from './car-body.js';
 
 const PAINT_COLOR = 0xd6d8da; // satin off-white
 const fl = (n) => n.toFixed(4);
@@ -15,10 +15,11 @@ const LIVERY_GLSL = /* glsl */ `
 uniform float uTail;
 uniform float uHead;
 uniform float uThrust;
+uniform float uDoor;
 varying float vSpan;
 varying vec3 vObj;
 
-struct Livery { float glass; float trim; float tail; float head; float amber; float seam; float accent; float port; };
+struct Livery { float glass; float trim; float tail; float head; float amber; float seam; float accent; float port; float interior; };
 
 float lvAbove(float edge, float x) {
   float w = fwidth(x) * 0.75 + 1e-5;
@@ -88,16 +89,20 @@ Livery livery() {
   float doorZone = (1.0 - lvAbove(7.0, s)) * lvAbove(3.0, s);
   float seam = max(lvLine(z - 0.72 - (y - 0.3) * 0.22, 0.0022), lvLine(z + 0.55, 0.0022)) * doorZone * (1.0 - trim);
 
-  return Livery(glass, trim, tail, head, amber, seam, accent, port);
+  // With the door open, the door's place on the body shows the lit cabin instead of the panel.
+  float interior = uDoor * step(${fl(DOOR.minX)}, vObj.x) * lvAbove(${fl(DOOR.minSpan)}, s) * (1.0 - lvAbove(${fl(DOOR.maxSpan)}, s))
+    * lvAbove(${fl(DOOR.rearZ)}, z) * (1.0 - lvAbove(${fl(DOOR.frontZ)} + (y - 0.3) * ${fl(DOOR.frontLean)}, z));
+  float keep = 1.0 - interior;
+  return Livery(glass * keep, max(trim * keep, interior), tail, head, amber * keep, seam * keep, accent, port, interior);
 }
 `;
 
 /**
  * @returns {{ material: THREE.MeshPhysicalMaterial,
- *   uniforms: { uTail: {value:number}, uHead: {value:number}, uThrust: {value:number} } }}
+ *   uniforms: { uTail: {value:number}, uHead: {value:number}, uThrust: {value:number}, uDoor: {value:number} } }}
  */
 export function createBodyMaterial() {
-  const uniforms = { uTail: { value: 2.4 }, uHead: { value: 1.6 }, uThrust: { value: 0 } };
+  const uniforms = { uTail: { value: 2.4 }, uHead: { value: 1.6 }, uThrust: { value: 0 }, uDoor: { value: 0 } };
   const material = new THREE.MeshPhysicalMaterial({
     color: PAINT_COLOR,
     metalness: 0.4,
@@ -131,13 +136,14 @@ export function createBodyMaterial() {
         totalEmissiveRadiance += vec3(1.0, 0.04, 0.03) * lv.tail * uTail;
         totalEmissiveRadiance += vec3(0.86, 0.93, 1.0) * lv.head * uHead;
         totalEmissiveRadiance += vec3(1.0, 0.45, 0.05) * lv.amber * 1.6;
-        totalEmissiveRadiance += vec3(0.45, 0.75, 1.0) * lv.port * uThrust * 6.0;`)
+        totalEmissiveRadiance += vec3(0.45, 0.75, 1.0) * lv.port * uThrust * 6.0;
+        totalEmissiveRadiance += vec3(1.0, 0.42, 0.14) * lv.interior * (0.05 + 0.2 * smoothstep(0.25, 0.95, vObj.y));`)
       .replace('#include <lights_physical_fragment>', /* glsl */ `#include <lights_physical_fragment>
         #ifdef USE_CLEARCOAT
           material.clearcoat = mix(material.clearcoat, 1.0, lv.glass) * (1.0 - lv.trim);
           material.clearcoatRoughness = mix(material.clearcoatRoughness, 0.03, lv.glass);
         #endif`);
   };
-  material.customProgramCacheKey = () => 'roadster-livery-v5';
+  material.customProgramCacheKey = () => 'roadster-livery-v7';
   return { material, uniforms };
 }

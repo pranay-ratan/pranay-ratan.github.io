@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createRoadster } from './car.js';
+import { createDriver, playBoarding } from './driver.js';
 
 const VIEWS = Object.freeze([
   { name: 'side', pos: [11.5, 0.9, 0], look: [0, 0.6, 0] },
@@ -13,6 +14,7 @@ const VIEWS = Object.freeze([
   { name: 'rear', pos: [0, 1.0, -9], look: [0, 0.6, 0] },
   { name: 'low front', pos: [3.2, 0.55, 5.2], look: [0, 0.5, 0.6] },
   { name: 'high rear', pos: [-2.8, 3.0, -5.4], look: [0, 0.5, 0] },
+  { name: 'driver side', pos: [6.2, 2.0, 4.6], look: [0.7, 0.85, 0] },
 ]);
 const COLUMNS = 3;
 
@@ -47,6 +49,11 @@ scene.add(floor);
 const car = createRoadster();
 scene.add(car.root);
 if (flying) car.root.position.y = 1.2;
+// ?board=SECONDS freezes the boarding scene at that moment (e.g. board=2.4 shows the door up).
+const boardAt = params.has('board') ? Number(params.get('board')) : null;
+const driver = createDriver();
+driver.group.visible = false;
+car.root.add(driver.group);
 
 const cameras = VIEWS.map((v) => {
   const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
@@ -58,7 +65,8 @@ const cameras = VIEWS.map((v) => {
 const clock = new THREE.Clock();
 function frame() {
   const dt = clock.getDelta();
-  car.update({ speed: flying ? 40 : 6, steer: 0, flying, boost: flying, braking: false, night, dt });
+  if (boardAt !== null) playBoarding(driver, car.setDoor, boardAt);
+  car.update({ speed: flying ? 40 : boardAt !== null ? 0 : 6, steer: 0, flying, boost: flying, braking: false, night, dt });
   const w = window.innerWidth;
   const h = window.innerHeight;
   renderer.setSize(w, h, false);

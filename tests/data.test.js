@@ -75,9 +75,10 @@ test('the North Bay co-op does not name the rail programme', () => {
   assert.equal(/northlander/i.test(everything), false);
 });
 
-test('the AWS agent project sits in Montréal and Saykind sits at Seattle', () => {
+test('the AWS agent project sits in Montréal and Saykind sits in its own Seattle hub', () => {
   assert.equal(LANDMARKS.find((l) => l.id === 'agent-observability').hub, 'montreal');
-  assert.match(LANDMARKS.find((l) => l.id === 'saykind').where, /Seattle/);
+  assert.equal(LANDMARKS.find((l) => l.id === 'saykind').hub, 'seattle');
+  assert.ok(HUBS.some((h) => h.id === 'seattle' && h.name === 'Seattle'));
 });
 
 test('certifications have their own stop listing every certification', () => {

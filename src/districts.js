@@ -2,19 +2,24 @@
 // set pieces. Everything is laid out in the hub's flat "chart" coordinates (east, north) and then
 // wrapped onto the planet, so roads, buildings and collision boxes always agree.
 import * as THREE from 'three';
-import { PLANET_RADIUS, chartFrame, offsetOnSphere, vecToLatLon } from './geo.js';
+import { PLANET_RADIUS, chartFrame, offsetOnSphere, vecToLatLon, arcDistance } from './geo.js';
 
+const UNIT_SCALE = new THREE.Vector3(1, 1, 1);
 const ROAD_WIDTH = 13;
 const ROAD_HEIGHT = 0.035;
 const ROAD_STEP = 3;
 const LAMP_SPACING = 30;
 const BEACON_CLEARANCE = 22;
+const TRAFFIC_COLORS = Object.freeze([0xd9dde3, 0x2a2f38, 0x9a1c22, 0x1d3b6a, 0xc8a24a, 0x4a4f57]);
 
 // Per-hub look. `cores` are dense centres: [east, north, radius, maxHeight].
 const STYLES = Object.freeze({
   vancouver: {
-    seed: 42, cores: [[-84, 16, 62, 95], [20, 70, 46, 24], [-106, -60, 30, 60], [96, -66, 40, 30]],
+    seed: 42, cores: [[-84, 16, 62, 95], [20, 70, 46, 24], [96, -66, 40, 30]],
     sprawl: 0.1, palette: [0x1b222c, 0x232b36, 0x18202a, 0x2a3440], tree: 'conifer', trees: 950,
+  },
+  seattle: {
+    seed: 63, cores: [[-4, 6, 30, 70]], sprawl: 0.08, palette: [0x1a222e, 0x222b38, 0x26303c, 0x1c2630], tree: 'conifer', trees: 120,
   },
   northbay: {
     seed: 7, cores: [[30, 22, 34, 16]], sprawl: 0.05, palette: [0x2a2622, 0x302a25, 0x24262b], tree: 'conifer', trees: 620,
@@ -217,6 +222,31 @@ function setPieces(hub, rnd) {
       group.add(peak, cap);
     }
   }
+  if (hub.id === 'seattle') {
+    // A slim observation tower, the skyline's signature.
+    const steel = new THREE.MeshStandardMaterial({ color: 0xcfd6e0, metalness: 0.7, roughness: 0.35 });
+    const glow = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.3, 0.8) });
+    const tower = new THREE.Group();
+    tower.add(new THREE.Mesh(new THREE.CylinderGeometry(0.9, 2.6, 46, 10).translate(0, 23, 0), steel));
+    tower.add(new THREE.Mesh(new THREE.CylinderGeometry(7.5, 3, 3.2, 24).translate(0, 47, 0), steel));
+    tower.add(new THREE.Mesh(new THREE.CylinderGeometry(7.6, 7.6, 0.5, 24).translate(0, 48.2, 0), glow));
+    tower.add(new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.5, 9, 6).translate(0, 54, 0), steel));
+    tower.applyMatrix4(placement(hub, 17, 9, 0, new THREE.Vector3(1, 1, 1)));
+    tower.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    group.add(tower);
+  }
+  if (hub.id === 'mumbai') {
+    // A basalt gateway arch by the water side of the city.
+    const stone = new THREE.MeshStandardMaterial({ color: 0xb59a6a, roughness: 0.85 });
+    const arch = new THREE.Group();
+    [-7, 7].forEach((x) => arch.add(new THREE.Mesh(new THREE.BoxGeometry(5, 17, 6).translate(x, 8.5, 0), stone)));
+    arch.add(new THREE.Mesh(new THREE.BoxGeometry(21, 5, 6.6).translate(0, 19.5, 0), stone));
+    [-8.5, 8.5].forEach((x) => arch.add(new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.6, 6, 8).translate(x, 25, 0), stone)));
+    arch.add(new THREE.Mesh(new THREE.SphereGeometry(4, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 22, 0), stone));
+    arch.applyMatrix4(placement(hub, 16, -8, 0, new THREE.Vector3(1, 1, 1), 0.5));
+    arch.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    group.add(arch);
+  }
   if (hub.id === 'northbay') {
     const steel = new THREE.MeshStandardMaterial({ color: 0xd8dde6, metalness: 0.7, roughness: 0.3 });
     const band = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 0.25, 0.2) });
@@ -249,7 +279,8 @@ function setPieces(hub, rnd) {
  * @param {Array<{id:string, p:number[], radius:number}>} hubs
  * @param {Array<{hub:string, at:number[]}>} landmarks
  * @param {(lat:number, lon:number) => boolean} isLand
- * @returns {{ colliders: Array<{origin:number[], radius:number, boxes:object[]}>, setNight: (n:number) => void }}
+ * @returns {{ colliders: Array<{origin:number[], radius:number, boxes:object[]}>, setNight: (n:number) => void,
+ *   update: (time:number, carP:number[]) => void }}
  */
 export function buildDistricts(scene, hubs, landmarks, isLand) {
   const night = { value: 0 };
@@ -263,6 +294,9 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
   const lampGlow = new THREE.MeshBasicMaterial({ color: 0x000000 });
   const postMaterial = new THREE.MeshStandardMaterial({ color: 0x15181d, roughness: 0.6, metalness: 0.6 });
   const unitBox = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+  const trafficGeometry = new THREE.BoxGeometry(1.9, 1.15, 4.3).translate(0, 0.75, 0);
+  const trafficMaterial = new THREE.MeshStandardMaterial({ roughness: 0.35, metalness: 0.6, emissive: 0xffe2b0, emissiveIntensity: 0 });
+  const traffic = [];
 
   const colliders = hubs.map((hub) => {
     const style = STYLES[hub.id];
@@ -271,7 +305,14 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
     const roads = stops.length > 1 ? planRoads(stops) : [];
     const rail = hub.id === 'northbay' ? [subdivide([[0, -78], [0, -40], [0, 0], [-10, 30], [-29, 78]])] : [];
     const samples = [...roads, ...rail].flat();
-    const onLand = (e, n) => { const q = vecToLatLon(offsetOnSphere(hub.p, e, n)); return isLand(q.lat, q.lon); };
+    // Buildable = on land and not inside a smaller hub that overlaps this one (that hub builds its own city).
+    const nested = hubs.filter((other) => other !== hub && other.radius < hub.radius);
+    const onLand = (e, n) => {
+      const point = offsetOnSphere(hub.p, e, n);
+      if (nested.some((other) => arcDistance(point, other.p) < other.radius)) return false;
+      const q = vecToLatLon(point);
+      return isLand(q.lat, q.lon);
+    };
     const roadGap = (e, n) => samples.reduce((best, s) => Math.min(best, Math.hypot(s[0] - e, s[1] - n)), Infinity);
     const beaconGap = (e, n) => stops.reduce((best, s) => Math.min(best, Math.hypot(s.at[0] - e, s.at[1] - n)), Infinity);
 
@@ -300,6 +341,10 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
         matrices.push(placement(hub, je, jn, -0.2, new THREE.Vector3(w, h, d)));
         colors.push(new THREE.Color(style.palette[Math.floor(rnd() * style.palette.length)]));
         boxes.push({ minE: je - w / 2, maxE: je + w / 2, minN: jn - d / 2, maxN: jn + d / 2, height: h });
+        if (h > 34) { // tall towers get a set-back crown
+          matrices.push(placement(hub, je, jn, h - 0.2, new THREE.Vector3(w * 0.62, h * (0.18 + rnd() * 0.2), d * 0.62)));
+          colors.push(colors[colors.length - 1]);
+        }
       }
     }
     if (matrices.length) group.add(instanced(unitBox, buildings, matrices, colors));
@@ -349,6 +394,19 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
       group.add(bulbMesh);
     }
 
+    // Traffic: a few cars cruising each road, lights on.
+    const cars = roads.flatMap((line, r) => Array.from({ length: Math.max(1, Math.floor(line.length / 18)) }, (_, k) => ({
+      line, offset: rnd(), speed: (0.012 + rnd() * 0.01) * (k % 2 ? 1 : -1), lane: k % 2 ? 2.6 : -2.6, key: r,
+    })));
+    if (cars.length) {
+      const fleet = new THREE.InstancedMesh(trafficGeometry, trafficMaterial, cars.length);
+      fleet.castShadow = true;
+      fleet.frustumCulled = false;
+      cars.forEach((_, i) => fleet.setColorAt(i, new THREE.Color(TRAFFIC_COLORS[i % TRAFFIC_COLORS.length])));
+      group.add(fleet);
+      traffic.push({ hub, cars, fleet });
+    }
+
     group.add(setPieces(hub, rnd));
     scene.add(group);
     return { origin: hub.p, radius: hub.radius, boxes };
@@ -361,6 +419,30 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
       night.value = n;
       roadMaterial.emissiveIntensity = n * 0.7;
       lampGlow.color.setRGB(2.6 * n + 0.05, 2.0 * n + 0.05, 1.2 * n + 0.04);
+      trafficMaterial.emissiveIntensity = n * 0.35;
+    },
+    /** Move the traffic. Only the district the player is near is animated. */
+    update(time, carP) {
+      for (const { hub, cars, fleet } of traffic) {
+        if (arcDistance(carP, hub.p) > hub.radius + 260) continue;
+        cars.forEach((c, i) => {
+          const last = c.line.length - 1;
+          const t = (((c.offset + time * c.speed) % 1) + 1) % 1;
+          const f = t * last;
+          const a = c.line[Math.floor(f)];
+          const b = c.line[Math.min(last, Math.floor(f) + 1)];
+          const dx = b[0] - a[0];
+          const dy = b[1] - a[1];
+          const len = Math.hypot(dx, dy) || 1;
+          const k = f - Math.floor(f);
+          const side = c.speed > 0 ? c.lane : -c.lane;
+          const e = a[0] + dx * k + (dy / len) * side;
+          const n = a[1] + dy * k - (dx / len) * side;
+          const yaw = Math.atan2(dx, -dy); // local +z is south, so heading (east, north) maps to (x, -z)
+          fleet.setMatrixAt(i, placement(hub, e, n, ROAD_HEIGHT, UNIT_SCALE, yaw));
+        });
+        fleet.instanceMatrix.needsUpdate = true;
+      }
     },
   };
 }

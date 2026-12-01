@@ -78,6 +78,13 @@ void main() {
   landCol = mix(landCol, vec3(0.4, 0.31, 0.19), arid);
   landCol = mix(landCol, vec3(0.2, 0.2, 0.17), smoothstep(0.98, 1.16, absLat + (n1 - 0.5) * 0.3));
   landCol = mix(landCol, vec3(0.78, 0.83, 0.88), max(smoothstep(1.14, 1.26, absLat + (n1 - 0.5) * 0.2), ice * smoothstep(0.3, 0.6, n1 + ice * 0.4)));
+  // Relief: rolling hills everywhere, with rocky ranges and snow where the terrain noise peaks.
+  float hills = fbm(N * 60.0 + 2.0);
+  float range = fbm(N * 13.0 + 7.0);
+  float rocky = smoothstep(0.56, 0.74, range) * (1.0 - arid * 0.5);
+  landCol *= 0.74 + 0.55 * hills;
+  landCol = mix(landCol, vec3(0.17, 0.16, 0.155) * (0.7 + 0.6 * hills), rocky * 0.75);
+  landCol = mix(landCol, vec3(0.8, 0.84, 0.9), smoothstep(0.74, 0.86, range) * smoothstep(0.35, 0.6, hills) * smoothstep(0.35, 0.9, absLat + 0.25));
   landCol *= mix(1.0, 0.7 + 0.42 * vnoise(vPos * 0.33) + 0.18 * vnoise(vPos * 2.1), near);
   for (int i = 0; i < HUB_COUNT; i++) {
     float d = acos(clamp(dot(N, uHubs[i].xyz), -1.0, 1.0)) * ${PLANET_RADIUS.toFixed(1)};

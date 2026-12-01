@@ -214,3 +214,47 @@ export function createBodyGeometry() {
   geometry.computeBoundingSphere();
   return geometry;
 }
+
+/** Where the driver's door is cut: left side (+x), between the shut lines, sill to roof rail. */
+export const DOOR = Object.freeze({ rearZ: -0.55, frontZ: 0.72, frontLean: 0.22, minSpan: 3, maxSpan: 8, minX: 0.3 });
+
+/**
+ * Lift the driver's door out of the body shell as its own mesh, so it can swing open.
+ * @param {THREE.BufferGeometry} body geometry from createBodyGeometry()
+ * @returns {THREE.BufferGeometry}
+ */
+export function extractDoorGeometry(body) {
+  const pos = body.attributes.position;
+  const span = body.attributes.aSpan;
+  const inDoor = (v) => {
+    const x = pos.getX(v);
+    const y = pos.getY(v);
+    const z = pos.getZ(v);
+    const s = span.getX(v);
+    return x > DOOR.minX && s >= DOOR.minSpan && s <= DOOR.maxSpan && z >= DOOR.rearZ && z <= DOOR.frontZ + (y - 0.3) * DOOR.frontLean;
+  };
+  const index = body.index.array;
+  const remap = new Map();
+  const positions = [];
+  const normals = [];
+  const spans = [];
+  const indices = [];
+  const take = (v) => {
+    if (!remap.has(v)) {
+      remap.set(v, positions.length / 3);
+      positions.push(pos.getX(v), pos.getY(v), pos.getZ(v));
+      normals.push(body.attributes.normal.getX(v), body.attributes.normal.getY(v), body.attributes.normal.getZ(v));
+      spans.push(span.getX(v));
+    }
+    return remap.get(v);
+  };
+  for (let i = 0; i < index.length; i += 3) {
+    if (inDoor(index[i]) && inDoor(index[i + 1]) && inDoor(index[i + 2])) indices.push(take(index[i]), take(index[i + 1]), take(index[i + 2]));
+  }
+  const door = new THREE.BufferGeometry();
+  door.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  door.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  door.setAttribute('aSpan', new THREE.Float32BufferAttribute(spans, 1));
+  door.setIndex(indices);
+  return door;
+}

@@ -39,9 +39,17 @@ export const HUBS = Object.freeze([
     areas: [
       { name: 'DOWNTOWN VANCOUVER', at: [-70, 12] },
       { name: 'BURNABY MOUNTAIN · SFU', at: [30, 78] },
-      { name: 'SEATTLE', at: [-106, -80] },
       { name: 'HACKATHON ROW', at: [96, -66] },
     ],
+  },
+  {
+    id: 'seattle',
+    name: 'Seattle',
+    region: 'Washington, USA',
+    lat: 47.184,
+    lon: -121.789,
+    radius: 34,
+    areas: [{ name: 'SEATTLE · UW', at: [0, -20] }],
   },
   {
     id: 'northbay',
@@ -110,7 +118,7 @@ export const LANDMARKS = Object.freeze([
     bullets: [
       'Every beacon on this planet is a dot from my story, placed where it happened.',
       'Drive up to a beacon to open it, or press M and let autopilot fly you there.',
-      'Stops in Metro Vancouver, Seattle, North Bay, Montréal and Navi Mumbai.',
+      'Five places to visit: Metro Vancouver, Seattle, North Bay, Montréal and Navi Mumbai.',
     ],
     photos: [
       { src: 'photos/snow.jpg', alt: 'Pranay winding up to throw a snowball on a snowy day at SFU', caption: 'A kid from Mumbai meets real snow' },
@@ -315,8 +323,8 @@ export const LANDMARKS = Object.freeze([
   },
   {
     id: 'saykind',
-    hub: 'vancouver',
-    at: [-106, -58],
+    hub: 'seattle',
+    at: [0, 0],
     category: 'hackathon',
     title: 'Saykind',
     org: 'Winner, CloudForce: Most Viral · DubHacks \'26',

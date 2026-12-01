@@ -212,3 +212,8 @@ kbd { font-family: var(--mono); font-size: 0.72em; padding: 2px 6px; border: 1px
 .brand-role { font-size: 8.5px; }
 .resume-avatar { width: 96px; height: 96px; border-radius: 50%; object-fit: cover; border: 2px solid rgba(255,255,255,0.8); margin-bottom: 22px; }
 @media (max-width: 720px) { .brand-text { display: none; } .brand-name { display: inline; } }
+
+/* ---------- Boarding scene ---------- */
+body::after { content: ''; position: fixed; inset: 0; z-index: 40; background: #000; opacity: 0; pointer-events: none; transition: opacity 0.7s var(--ease); }
+body.is-cut::after { opacity: 1; transition: none; }
+.is-boarding .intro { opacity: 0; visibility: hidden; pointer-events: none; }

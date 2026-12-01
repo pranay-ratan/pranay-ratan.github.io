@@ -1,15 +1,18 @@
 // Roadster assembly: faceted body + wheels + pop-up rear wing + lamps + flight thrusters.
 // Points +z, sits on y = 0.
 import * as THREE from 'three';
-import { createBodyGeometry, extractDoorGeometry, CAR_DIMENSIONS } from './car-body.js';
+import { createBodyGeometry, splitDoor, CAR_DIMENSIONS, DOOR } from './car-body.js';
 import { createBodyMaterial, REAR_THRUSTERS } from './car-paint.js';
 import { createWheel } from './car-wheels.js';
+import { createCabin, createCabinMaterials } from './car-cabin.js';
+import { createDoor, edgeBand } from './car-door.js';
 
 const HEAD_GLOW = Object.freeze([[0.65, 0.51, 2.08], [-0.65, 0.51, 2.08]]);
 const TAIL_GLOW = Object.freeze([[0.7, 0.81, -2.22], [-0.7, 0.81, -2.22], [0, 0.81, -2.22]]);
-const HOVER_NOZZLES = Object.freeze([[0.8, 0.74], [-0.8, 0.74], [0.8, -0.8], [-0.8, -0.8]]);
+const HOVER_NOZZLES = Object.freeze([[0.76, 0.74], [-0.76, 0.74], [0.76, -0.8], [-0.76, -0.8]]);
 const MAX_STEER_ANGLE = 0.42;
-const DOOR_HINGE = Object.freeze([0.56, 1.12, 0.46]); // roof rail above the A-pillar: the door swings up and forward
+const JAMB_DEPTH = 0.07;
+const CABIN_LAMP = 2.2;
 const WING = Object.freeze({ span: 1.72, chord: 0.34, stowedY: 0.932, lift: 0.3, z: -1.98 });
 
 function glowTexture() {
@@ -122,30 +125,28 @@ export function createRoadster() {
   root.add(chassis);
 
   const paint = createBodyMaterial();
-  const body = new THREE.Mesh(createBodyGeometry(), paint.material);
+  const { shell, door: doorSkin } = splitDoor(createBodyGeometry());
+  const body = new THREE.Mesh(shell, paint.material);
   body.castShadow = true;
   body.receiveShadow = true;
   const panelPaint = new THREE.MeshPhysicalMaterial({ color: 0xd6d8da, metalness: 0.4, roughness: 0.4, clearcoat: 0.35, clearcoatRoughness: 0.25 });
   const wing = makeWing(panelPaint);
-  chassis.add(body, wing.group);
 
-  // Driver's door: a copy of that part of the shell on a hinge. Hidden while shut (the body shows it).
-  const doorPaint = createBodyMaterial();
-  const doorPivot = new THREE.Group();
-  doorPivot.position.set(...DOOR_HINGE);
-  const door = new THREE.Mesh(extractDoorGeometry(body.geometry), doorPaint.material);
-  door.position.set(...DOOR_HINGE).negate();
-  door.castShadow = true;
-  doorPivot.add(door);
-  doorPivot.visible = false;
-  chassis.add(doorPivot);
+  // Driver's door and the cabin behind it. The cabin is only drawn while the door is ajar.
+  const cabinMaterials = createCabinMaterials();
+  const cabin = createCabin(shell, cabinMaterials);
+  const aroundDoor = (x, y, z) => x > DOOR.minX && z > DOOR.rearZ - 0.05 && z < DOOR.frontZ + 0.4; // not the nose and tail caps
+  const jamb = new THREE.Mesh(edgeBand(shell, JAMB_DEPTH, aroundDoor), cabinMaterials.trim);
+  cabin.group.add(jamb);
+  cabin.group.visible = false;
+  const door = createDoor(doorSkin, paint.material, cabinMaterials);
+  chassis.add(body, wing.group, cabin.group, door.pivot);
 
   /** @param {number} open 0 = shut, 1 = fully open */
   function setDoor(open) {
-    const ajar = open > 0.002;
-    doorPivot.visible = ajar;
-    paint.uniforms.uDoor.value = ajar ? 1 : 0;
-    doorPivot.rotation.set(0, -0.32 * open, 1.12 * open);
+    cabin.group.visible = open > 0.002;
+    cabinMaterials.light.value = Math.min(1, open * 2.5) * CABIN_LAMP;
+    door.setOpen(open);
   }
 
   const glowMap = glowTexture();
@@ -169,16 +170,16 @@ export function createRoadster() {
     return { ...wheel, radius: spec.radius, steers };
   });
 
-  // Hover nozzles under the sills (they are visible on the real car) and their plumes.
+  // Hover nozzles tucked just under the floor behind the sills, and their plumes.
   const nozzleMaterial = new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.35, metalness: 0.9 });
-  const nozzleGeo = new THREE.CylinderGeometry(0.04, 0.05, 0.1, 16);
+  const nozzleGeo = new THREE.CylinderGeometry(0.05, 0.062, 0.04, 20);
   const hoverFlame = flameMaterial(0xffffff, 0x35b6ff);
   const hoverGeo = flameGeometry(0.13, 1.2);
   const hovers = HOVER_NOZZLES.map(([x, z]) => {
     const nozzle = new THREE.Mesh(nozzleGeo, nozzleMaterial);
-    nozzle.position.set(x, 0.1, z);
+    nozzle.position.set(x, 0.125, z);
     const flame = new THREE.Mesh(hoverGeo, hoverFlame);
-    flame.position.set(x, 0.06, z);
+    flame.position.set(x, 0.105, z);
     root.add(nozzle, flame);
     return flame;
   });

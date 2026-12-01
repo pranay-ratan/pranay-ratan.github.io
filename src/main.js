@@ -13,17 +13,22 @@ import { createPlanet } from './planet.js';
 import { buildDistricts } from './districts.js';
 import { buildLandmarks } from './landmarks.js';
 import { createRoadster } from './car.js';
-import { createDriver, playBoarding } from './driver.js';
+import { createDriver, playBoarding, boardingCamera } from './driver.js';
 import { createControls } from './controls.js';
 import { createHud, buildResume } from './hud.js';
 
 const CARD_RANGE = 30;
 const CARD_MAX_ALTITUDE = 8;
 const MAX_DT = 0.05;
+const AUTOPILOT_HOP_SECONDS = 1.6;
 const HOVER_HEIGHT = 1;
 const ROAD_CLEARANCE = 0.04;
 const ALTITUDE_SCALE_UNIT = 260; // the car is drawn larger the higher it flies, so it never becomes a speck
-const START_SPOT = Object.freeze({ hub: 'vancouver', at: [7, -8], bearing: 300 }); // parked beside the first beacon
+// Parked facing the first beacon, just outside its ring on the side no road reaches, so the boarding
+// shot has clear ground all round the driver's door.
+const START_SPOT = Object.freeze({ hub: 'vancouver', at: [16.5, -1.5], bearing: 278 });
+const CHASE_SHOT = Object.freeze({ pos: [0, 3.4, -9.5], look: [0, 1.2, 6], fov: 60 }); // the driving camera at rest, where the boarding shot ends
+const BOARDING_SKIP_AFTER = 0.6; // seconds before a key press may skip the boarding scene
 const INTRO = Object.freeze({ lat: 40, lon: -133, bearing: 50, altitude: 1150 });
 const TARGET_FRAME_MS = 1000 / 50;
 const RESTORE_FRAME_MS = 18.5; // just above a 60 Hz display's 16.7 ms, so quality can come back
@@ -111,6 +116,7 @@ async function startGame() {
   const labels = new CSS2DRenderer();
   labels.setSize(window.innerWidth, window.innerHeight);
   labels.domElement.className = 'labels';
+  labels.domElement.style.transition = 'opacity 0.5s';
   $('stage').append(labels.domElement);
 
   const composer = new EffectComposer(renderer);
@@ -159,6 +165,7 @@ async function startGame() {
       onAction(code) {
         if (code === 'Escape') { closeResume(); toggleMenu(false); autopilotTarget = null; }
         if (mode === 'intro' && code === 'Enter' && !document.body.classList.contains('show-resume')) beginDrive();
+        else if (mode === 'boarding' && code === 'Enter' && boardingTime > BOARDING_SKIP_AFTER) finishBoarding();
         if (mode !== 'drive') return;
         if (code === 'KeyM') toggleMenu();
         if (code === 'KeyR') openResume();
@@ -167,6 +174,8 @@ async function startGame() {
   );
 
   let boardingTime = 0;
+  let boardingFov = CHASE_SHOT.fov;
+  let boardingFrozenAt = null; // set from the debug hook to hold the scene at one moment
 
   /** Cut from orbit to the car parked in Burnaby, where Pranay walks up and gets in. */
   function beginDrive() {
@@ -178,6 +187,7 @@ async function startGame() {
     mode = 'boarding';
     boardingTime = 0;
     firstFrame = true;
+    labels.domElement.style.opacity = '0'; // no floating beacon tags over the shot
     document.body.classList.add('is-boarding', 'is-cut');
     setTimeout(() => document.body.classList.remove('is-cut'), 150);
   }
@@ -186,6 +196,7 @@ async function startGame() {
     mode = 'drive';
     roadster.setDoor(0);
     driver.group.visible = false;
+    labels.domElement.style.opacity = '';
     document.body.classList.remove('is-boarding');
     document.body.classList.add('is-driving');
     controls.setEnabled(true);
@@ -211,14 +222,18 @@ async function startGame() {
   const basis = new THREE.Matrix4();
   const clock = new THREE.Clock();
   let firstFrame = true;
+  let hopTime = 0;
   let nightLevel = 0;
 
   function updateCamera(dt, time, scale) {
     let desired;
     if (mode === 'boarding') {
-      // A fixed three-quarter view of the driver's side while he gets in.
-      desired = carPos.clone().addScaledVector(left, 6.2).addScaledVector(fwd, 4.6).addScaledVector(up, 2.0);
-      lookAt.copy(carPos).addScaledVector(left, 0.7).addScaledVector(up, 0.85);
+      // An orbit round the driver's side while he gets in, ending on the driving camera.
+      const shot = boardingCamera(boardingTime, camera.aspect, CHASE_SHOT);
+      const place = ([x, y, z]) => carPos.clone().addScaledVector(left, x).addScaledVector(up, y).addScaledVector(fwd, z);
+      desired = place(shot.pos);
+      lookAt.copy(place(shot.look));
+      boardingFov = shot.fov;
     } else if (mode === 'intro') {
       const a = time * 0.1 + 2.4;
       desired = carPos.clone().addScaledVector(left, Math.cos(a) * 10.5 * scale).addScaledVector(fwd, Math.sin(a) * 10.5 * scale).addScaledVector(up, 8.5 * scale);
@@ -231,7 +246,7 @@ async function startGame() {
       desired = carPos.clone().addScaledVector(camFwd, -back).addScaledVector(up, 3.4 * scale + car.alt * 0.035);
       lookAt.copy(carPos).addScaledVector(fwd, 6 * scale).addScaledVector(up, 1.2 * scale - car.alt * 0.06);
     }
-    if (firstFrame) camPos.copy(desired);
+    if (firstFrame || mode === 'boarding') camPos.copy(desired); // the boarding shot is already a smooth path
     camPos.lerp(desired, 1 - Math.exp(-dt * (mode === 'intro' ? 2 : 12)));
     if (camPos.length() < PLANET_RADIUS + 1) camPos.setLength(PLANET_RADIUS + 1);
     camera.position.copy(camPos);
@@ -239,7 +254,7 @@ async function startGame() {
     camera.lookAt(lookAt);
     camera.near = 0.4 * scale;
     const fov = 60 + Math.min(14, (Math.abs(car.speed) / (1 + car.alt / 60)) * 0.16);
-    camera.fov += (fov - camera.fov) * 0.1;
+    camera.fov = mode === 'boarding' ? boardingFov : camera.fov + (fov - camera.fov) * 0.1;
     camera.updateProjectionMatrix();
   }
 
@@ -254,14 +269,20 @@ async function startGame() {
     if (autopilotTarget && controls.isManual()) autopilotTarget = null;
     const manual = controls.read();
     const idle = { throttle: 0, steer: 0, boost: false, up: false, down: false, flyToggle: false };
-    const input = mode !== 'drive' ? idle : autopilotTarget ? autopilotDrive(car) : manual;
+    const planned = mode !== 'drive' ? idle : autopilotTarget ? autopilotDrive(car) : manual;
+    // If the autopilot runs into a building or monument, it pops up and flies over instead of pushing at it.
+    hopTime = Math.max(0, hopTime - dt);
+    const input = autopilotTarget && hopTime > 0
+      ? { ...planned, throttle: 0.5, accel: undefined, climb: 1, up: true, down: false, flyToggle: !car.flying }
+      : planned;
     if (mode === 'drive') {
       const stepped = stepCar(car, input, dt, { floor: overLand ? 0 : HOVER_HEIGHT });
       // Hubs can overlap (Seattle sits inside Metro Vancouver's region), so check every district.
       car = districts.colliders.reduce((state, district) => resolveCollisions(state, district), stepped);
+      if (autopilotTarget && car !== stepped) hopTime = AUTOPILOT_HOP_SECONDS;
     }
     if (mode === 'boarding') {
-      boardingTime += dt;
+      boardingTime = boardingFrozenAt ?? boardingTime + dt;
       if (playBoarding(driver, roadster.setDoor, boardingTime)) finishBoarding();
     }
     const hovering = !overLand && !car.flying && car.alt <= HOVER_HEIGHT + 0.3;
@@ -328,6 +349,8 @@ async function startGame() {
         document.body.classList.add('is-driving');
         controls.setEnabled(true);
       },
+      /** Hold the boarding scene at `seconds` (null lets it run on). */
+      board(seconds) { boardingFrozenAt = seconds; if (mode === 'intro') beginDrive(); },
       goto(id) { if (mode === 'boarding') finishBoarding(); mode = 'drive'; document.body.classList.add('is-driving'); controls.setEnabled(true); autopilotTarget = id; },
     };
   }

@@ -2,6 +2,8 @@
 // The car lives at unit position `p` with unit tangent heading `f`, at `alt` units above the ground.
 // Steer +1 = left (counter-clockwise about local up). Top speed and climb rate grow with altitude, so
 // driving feels grounded while crossing the planet takes seconds (like zooming out on a map).
+// Keyboard and touch use the digital fields (throttle pedal, up/down keys). The autopilot adds the optional
+// analog fields `accel` and `climb`, which take priority and respond proportionally, so it can fly smoothly.
 import {
   PLANET_RADIUS, vec, moveAlong, rotateAbout, arcDistance, directionTo, signedAngle, offsetOnSphere, sphereToLocal,
 } from './geo.js';
@@ -21,6 +23,7 @@ export const LIMITS = Object.freeze({
   altitudeSpeedUnit: 60,
   climbRate: 22,
   climbGain: 0.9,
+  climbSlew: 2.5,
   fallRate: 25,
   fallGain: 1.2,
   floorRise: 4,
@@ -30,21 +33,49 @@ export const LIMITS = Object.freeze({
   arriveDistance: 12,
 });
 
+// Autopilot tuning. Gains are per second; speeds and distances are world units.
 const AUTOPILOT = Object.freeze({
-  flyDistance: 110,
-  minCruise: 30,
-  descentSlope: 0.45,
-  cruiseMax: 900,
-  boostDistance: 400,
+  flyDistance: 110,     // farther than this, take off instead of driving
+  cruiseMax: 700,       // cruise altitude cap for the longest trips
+  glideSlope: 0.32,     // altitude per unit of remaining distance on the way down
+  flareDistance: 3,     // the glide path meets the ground this far short of the target
+  touchdownBias: 0.3,   // aim this far below the ground so the car settles onto it instead of hovering
+  altitudeGain: 1.5,    // how hard altitude error is corrected
+  climbAngle: 0.5,      // climb no steeper than this fraction of forward speed (about 27 degrees)
+  liftoffRate: 3,       // climb allowed while standing still, so takeoff starts as a gentle lift
+  maxDescent: 0.85,     // largest fraction of the full descent rate
+  flareSink: 1,         // descent allowed at ground level; more is allowed the higher the car is (the flare)
+  speedGain: 3,         // how hard speed error is corrected
+  approachGain: 2,      // final approach: target speed per unit of distance left before the stop radius
+  comfortDecel: 40,     // deceleration the approach is planned around, well inside the brakes
+  stopRadius: 2,        // the approach aims to come to rest this far out
+  arriveSpeed: 2,       // "arrived" needs the car slower than this
+  launchFloor: 0.15,    // acceleration fraction available from rest...
+  launchSpeed: 12,      // ...growing to full as speed builds, so the launch is not a kick
+  maxBrake: 0.8,        // largest fraction of the brakes
+  steerGain: 2.5,
+  turnSlowdown: 0.75,   // how much to slow down when the target is directly behind
+  boostDistance: 70,    // flights use boost until this close (by then they are below the normal top speed)
   landedAltitude: 6,
 });
 
 const DEFAULT_ENV = Object.freeze({ floor: 0 });
 
-/** @typedef {{p:number[], f:number[], alt:number, speed:number, flying:boolean}} CarState */
-/** @typedef {{throttle:number, steer:number, boost:boolean, up:boolean, down:boolean, flyToggle:boolean}} CarInput */
+/**
+ * `vAlt` is the vertical speed the last step applied (units/s, positive = up).
+ * @typedef {{p:number[], f:number[], alt:number, speed:number, flying:boolean, vAlt:number}} CarState
+ */
+/**
+ * `accel` and `climb` are optional analog commands in [-1, 1]. When present they replace `throttle` and
+ * `up`/`down`: accel is a fraction of the engine (positive) or brakes (negative) and 0 holds speed; climb is
+ * a fraction of the full climb rate, eased in at LIMITS.climbSlew per second.
+ * @typedef {{throttle:number, steer:number, boost:boolean, up:boolean, down:boolean, flyToggle:boolean,
+ *   accel?:number, climb?:number}} CarInput
+ */
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const isAnalog = (v) => typeof v === 'number' && Number.isFinite(v);
+const climbUnit = (alt) => LIMITS.climbRate + Math.max(0, alt) * LIMITS.climbGain;
 
 /** How much faster the car may travel at a given altitude. */
 export const speedScale = (alt) => 1 + Math.max(0, alt) / LIMITS.altitudeSpeedUnit;
@@ -55,10 +86,26 @@ export const speedScale = (alt) => 1 + Math.max(0, alt) / LIMITS.altitudeSpeedUn
  * @returns {CarState}
  */
 export function createCarState(p, f) {
-  return { p: [...p], f: [...f], alt: 0, speed: 0, flying: false };
+  return { p: [...p], f: [...f], alt: 0, speed: 0, flying: false, vAlt: 0 };
+}
+
+/** Proportional speed response for the analog `accel` command: no coasting drag, brakes scale with it. */
+function analogSpeed(speed, accel, boost, alt, dt) {
+  const scale = speedScale(alt);
+  const cap = (boost ? LIMITS.boostSpeed : LIMITS.maxSpeed) * scale;
+  const bleed = Math.max(0, speed - cap) * LIMITS.overspeedBleed;
+  if (accel < 0) {
+    if (speed <= 0) return Math.max(-LIMITS.maxReverse, speed + LIMITS.accel * accel * dt);
+    return Math.max(0, speed - Math.max(LIMITS.brake * scale * -accel, bleed) * dt);
+  }
+  if (speed < 0) return Math.min(0, speed + LIMITS.brake * scale * accel * dt);
+  if (speed > cap) return Math.max(cap, speed - bleed * dt);
+  const rate = (boost ? LIMITS.boostAccel : LIMITS.accel) * scale;
+  return Math.min(cap, speed + rate * accel * dt);
 }
 
 function nextSpeed(speed, input, alt, dt) {
+  if (isAnalog(input.accel)) return analogSpeed(speed, clamp(input.accel, -1, 1), input.boost, alt, dt);
   const scale = speedScale(alt);
   const cap = (input.boost ? LIMITS.boostSpeed : LIMITS.maxSpeed) * scale;
   if (input.throttle > 0) {
@@ -78,11 +125,21 @@ function nextSpeed(speed, input, alt, dt) {
   return Math.abs(coasted) < LIMITS.stopThreshold ? 0 : coasted;
 }
 
-function nextAltitude(alt, flying, input, dt, floor) {
+/** Fraction of the full climb rate to apply this tick. Keys act at once; the analog command is eased in. */
+function climbFraction(state, input, dt) {
+  if (!isAnalog(input.climb)) return (input.up ? 1 : 0) - (input.down ? 1 : 0);
+  // The fraction applied last tick: vAlt over the full rate at the altitude it was applied from.
+  const vAlt = state.vAlt ?? 0;
+  const current = clamp(vAlt / climbUnit(state.alt - vAlt * dt), -1, 1);
+  const step = LIMITS.climbSlew * dt;
+  return current + clamp(clamp(input.climb, -1, 1) - current, -step, step);
+}
+
+function nextAltitude(state, flying, input, dt, floor) {
+  const { alt } = state;
   if (alt < floor) return Math.min(floor, alt + LIMITS.floorRise * dt);
   if (!flying) return Math.max(floor, alt - (LIMITS.fallRate + alt * LIMITS.fallGain) * dt);
-  const direction = (input.up ? 1 : 0) - (input.down ? 1 : 0);
-  return clamp(alt + direction * (LIMITS.climbRate + alt * LIMITS.climbGain) * dt, floor, LIMITS.maxAltitude);
+  return clamp(alt + climbFraction(state, input, dt) * climbUnit(alt) * dt, floor, LIMITS.maxAltitude);
 }
 
 /**
@@ -95,12 +152,13 @@ function nextAltitude(alt, flying, input, dt, floor) {
  */
 export function stepCar(state, input, dt, env = DEFAULT_ENV) {
   const flying = input.flyToggle ? !state.flying : state.flying;
-  const alt = nextAltitude(state.alt, flying, input, dt, env.floor);
+  const alt = nextAltitude(state, flying, input, dt, env.floor);
+  const vAlt = dt > 0 ? (alt - state.alt) / dt : state.vAlt ?? 0;
   const speed = nextSpeed(state.speed, input, alt, dt);
   const grip = clamp(speed / LIMITS.fullTurnSpeed, -1, 1);
   const turned = rotateAbout(state.f, state.p, input.steer * LIMITS.turnRate * grip * dt);
   const moved = moveAlong(state.p, turned, (speed * dt) / PLANET_RADIUS);
-  return { p: moved.p, f: moved.f, alt, speed, flying };
+  return { p: moved.p, f: moved.f, alt, speed, flying, vAlt };
 }
 
 /**
@@ -156,49 +214,161 @@ export function nearestLandmark(p, landmarks, range) {
   return best;
 }
 
+/** Where the target is relative to the car: distance and the signed turn needed to face it. */
+function bearingTo(state, target) {
+  const distance = arcDistance(state.p, target);
+  const direction = directionTo(state.p, target) ?? state.f;
+  return { distance, angle: signedAngle(state.f, direction, state.p) };
+}
+
 /**
- * Steering and throttle that head for a target point along the great circle.
+ * Proportional steering. It fades out over the last few units, where the bearing swings wildly, and eases
+ * in with speed relative to altitude, so a standing start high up does not snap the heading round.
+ */
+function steerToward(state, distance, angle) {
+  const { stopRadius, steerGain } = AUTOPILOT;
+  const nearTarget = clamp((distance - stopRadius) / (LIMITS.arriveDistance - stopRadius), 0, 1);
+  // stepCar already scales turning by speed / fullTurnSpeed; stretch that ramp by the altitude scale.
+  const scale = speedScale(state.alt);
+  const easeIn = clamp(Math.abs(state.speed) / (LIMITS.fullTurnSpeed * scale), 1 / scale, 1);
+  return clamp(angle * steerGain, -1, 1) * nearTarget * easeIn;
+}
+
+/**
+ * Room to brake in: the distance left, weighted by how much harder the car can brake at altitude
+ * (speedScale) along the path it will fly: level until it meets the glide path, then down it.
+ */
+function brakingRoom(distance, alt) {
+  const onGlide = Math.min(distance, Math.max(0, alt) / AUTOPILOT.glideSlope);
+  const glideGain = (AUTOPILOT.glideSlope * onGlide * onGlide) / (2 * LIMITS.altitudeSpeedUnit);
+  return onGlide + glideGain + (distance - onGlide) * speedScale(alt);
+}
+
+/**
+ * Fastest speed that still stops in `room`: a steady comfortDecel from far out, easing into a
+ * proportional final approach. The two pieces meet with matching slope, so braking never steps.
+ */
+function brakingSpeed(room) {
+  const { approachGain, comfortDecel } = AUTOPILOT;
+  const knee = comfortDecel / (approachGain * approachGain);
+  return room < knee ? approachGain * room : Math.sqrt(2 * comfortDecel * (room - knee / 2));
+}
+
+/**
+ * Speed to aim for: the cap far away, then whatever still brakes comfortably to rest at the stop radius.
+ * Slower through sharp turns; near the target the car only advances while it is still closing, so a near
+ * miss stops beside the beacon instead of orbiting it. The braking term looks one control time-constant
+ * ahead, which cancels the lag of chasing a falling target (without it the car runs fast down the glide
+ * and overshoots).
+ */
+function approachSpeed(state, distance, angle, cap) {
+  const { stopRadius, turnSlowdown, speedGain } = AUTOPILOT;
+  const lookahead = 1 / speedGain;
+  const ahead = distance - Math.max(0, state.speed * Math.cos(angle)) * lookahead;
+  const altAhead = state.alt + (state.vAlt ?? 0) * lookahead;
+  const braking = brakingSpeed(brakingRoom(Math.max(0, ahead - stopRadius), altAhead));
+  const turn = 1 - turnSlowdown * (1 - Math.cos(angle)) / 2;
+  const nearness = clamp(2 - distance / LIMITS.arriveDistance, 0, 1);
+  const closing = 1 - nearness * (1 - Math.max(0, Math.cos(angle)));
+  return Math.min(cap, braking) * turn * closing;
+}
+
+/** Analog accel command that eases the car toward `wanted` speed: proportional, with a soft launch. */
+function accelToward(state, wanted, boost) {
+  const { speedGain, launchFloor, launchSpeed, maxBrake } = AUTOPILOT;
+  const scale = speedScale(state.alt);
+  const needed = (speedGain * (wanted - state.speed)) / scale;
+  if (needed < 0) return Math.max(-maxBrake, needed / LIMITS.brake);
+  const launch = launchFloor + Math.abs(state.speed) / (scale * launchSpeed);
+  return Math.min(1, launch, needed / (boost ? LIMITS.boostAccel : LIMITS.accel));
+}
+
+/** Has the car come to rest at the target? (Altitude is checked by the caller.) */
+const isAtRest = (state, distance) => distance < LIMITS.arriveDistance && Math.abs(state.speed) < AUTOPILOT.arriveSpeed;
+
+/**
+ * Steering and throttle that drive to a target point along the great circle. `throttle` is analog:
+ * feed it to stepCar as `accel` for a smooth ride.
  * @param {Readonly<CarState>} state
  * @param {number[]} target unit position
  * @returns {{throttle:number, steer:number, arrived:boolean, distance:number}}
  */
 export function autopilotInput(state, target) {
-  const distance = arcDistance(state.p, target);
-  if (distance < LIMITS.arriveDistance) return { throttle: state.speed > 2 ? -1 : 0, steer: 0, arrived: true, distance };
-  const direction = directionTo(state.p, target) ?? state.f;
-  const angle = signedAngle(state.f, direction, state.p);
-  // Slow down near the target and for sharp turns, so the car doesn't orbit the beacon.
-  const turnFactor = 1 - Math.min(1, Math.abs(angle) / Math.PI) * 0.7;
-  const cap = LIMITS.boostSpeed * speedScale(state.alt);
-  const targetSpeed = Math.max(8, Math.min(cap, distance * 0.9) * turnFactor);
-  const throttle = state.speed < targetSpeed ? 1 : state.speed > targetSpeed * 1.1 + 4 ? -1 : 0;
-  return { throttle, steer: clamp(angle * 2.5, -1, 1), arrived: false, distance };
+  const { distance, angle } = bearingTo(state, target);
+  const wanted = approachSpeed(state, distance, angle, LIMITS.maxSpeed * speedScale(state.alt));
+  return {
+    throttle: accelToward(state, wanted, false),
+    steer: steerToward(state, distance, angle),
+    arrived: isAtRest(state, distance),
+    distance,
+  };
 }
 
 /**
- * Full autopilot: drive there, or for long trips take off, cruise high (the farther, the higher) and
- * glide down to land at the destination.
+ * Altitude the flight should be at for the distance still to go, and how fast that altitude changes per
+ * unit travelled: a glide path that meets the ground just short of the target, capped at the cruise
+ * altitude. Longer trips meet the path higher up.
+ */
+function flightPath(distance) {
+  const { cruiseMax, glideSlope, flareDistance, touchdownBias } = AUTOPILOT;
+  const glide = glideSlope * (distance - flareDistance);
+  const onGlide = glide > 0 && glide < cruiseMax;
+  return { altitude: clamp(glide, 0, cruiseMax) - touchdownBias, slope: onGlide ? glideSlope : 0 };
+}
+
+/**
+ * Analog climb command: follow the flight path (anticipating its descent, so the car rides down it rather
+ * than chasing it). The climb-out is limited to a shallow angle and the descent flares out near the
+ * ground, so the car meets it (or the water) softly wherever the floor turns out to be.
+ */
+function climbToward(state, distance, angle) {
+  const { altitudeGain, climbAngle, liftoffRate, maxDescent, flareSink } = AUTOPILOT;
+  const unit = climbUnit(state.alt);
+  const path = flightPath(distance);
+  const closingSpeed = Math.max(0, state.speed * Math.cos(angle));
+  const wanted = (altitudeGain * (path.altitude - state.alt) - path.slope * closingSpeed) / unit;
+  const climbOut = (liftoffRate + climbAngle * Math.max(0, state.speed)) / unit;
+  const flare = (flareSink + altitudeGain * Math.max(0, state.alt)) / unit;
+  return clamp(wanted, -Math.min(maxDescent, flare), Math.min(1, climbOut));
+}
+
+/** Input for the flying part of a trip: take off, follow the flight altitude, switch flight off on the ground. */
+function flightInput(state, distance, angle) {
+  const scale = speedScale(state.alt);
+  const boost = distance > AUTOPILOT.boostDistance || state.speed > LIMITS.maxSpeed * scale;
+  const cap = (boost ? LIMITS.boostSpeed : LIMITS.maxSpeed) * scale;
+  const accel = accelToward(state, approachSpeed(state, distance, angle, cap), boost);
+  const climb = state.flying ? climbToward(state, distance, angle) : 0;
+  // Resting on the ground (or hovering on the water) beside the target: the flight is over.
+  const settled = state.flying && distance < LIMITS.arriveDistance
+    && state.alt < AUTOPILOT.landedAltitude && (state.vAlt ?? 0) === 0;
+  return {
+    throttle: accel, accel, steer: steerToward(state, distance, angle), boost,
+    up: climb > 0, down: climb < 0, climb,
+    flyToggle: !state.flying || settled,
+  };
+}
+
+/**
+ * Full autopilot: drive there, or for long trips take off gently, climb to a cruise altitude that grows
+ * with the trip, glide down and land under power at the destination. Commands are analog and continuous.
  * @param {Readonly<CarState>} state
  * @param {number[]} target unit position
- * @returns {{ input: CarInput, arrived: boolean, distance: number }}
+ * @returns {{ input: CarInput, arrived: boolean, distance: number }} arrived only once the car is on the ground
  */
 export function autopilotDriveInput(state, target) {
-  const ap = autopilotInput(state, target);
-  const wantFly = ap.distance > AUTOPILOT.flyDistance;
-  const glide = (ap.distance - AUTOPILOT.flyDistance) * AUTOPILOT.descentSlope + AUTOPILOT.minCruise;
-  const desiredAlt = wantFly ? clamp(glide, AUTOPILOT.minCruise, AUTOPILOT.cruiseMax) : 0;
-  const band = Math.max(3, state.alt * 0.06);
+  const { distance, angle } = bearingTo(state, target);
+  if (state.flying || distance > AUTOPILOT.flyDistance) {
+    return { arrived: false, distance, input: flightInput(state, distance, angle) };
+  }
+  const drive = autopilotInput(state, target);
   return {
-    // Over the target but still up in the air is not "arrived": keep going until the car has landed.
-    arrived: ap.arrived && state.alt < AUTOPILOT.landedAltitude,
-    distance: ap.distance,
+    // Over the target but still coming down is not "arrived": wait until the car has settled.
+    arrived: drive.arrived && state.alt < AUTOPILOT.landedAltitude && (state.vAlt ?? 0) === 0,
+    distance,
     input: {
-      throttle: ap.throttle,
-      steer: ap.steer,
-      boost: ap.distance > AUTOPILOT.boostDistance,
-      up: state.flying && state.alt < desiredAlt - band,
-      down: state.flying && state.alt > desiredAlt + band,
-      flyToggle: wantFly !== state.flying,
+      throttle: drive.throttle, accel: drive.throttle, steer: drive.steer, boost: false,
+      up: false, down: false, climb: 0, flyToggle: false,
     },
   };
 }

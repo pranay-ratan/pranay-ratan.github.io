@@ -1,8 +1,10 @@
-// City districts on the sphere: roads linking each hub's stops, skylines, trees, street lamps and a few
-// set pieces. Everything is laid out in the hub's flat "chart" coordinates (east, north) and then
-// wrapped onto the planet, so roads, buildings and collision boxes always agree.
+// City districts on the sphere: roads linking each hub's stops, skylines, trees, street lamps, a few
+// set pieces and one landmark monument per hub. Everything is laid out in the hub's flat "chart"
+// coordinates (east, north) and then wrapped onto the planet, so roads, buildings and collision boxes
+// always agree.
 import * as THREE from 'three';
-import { PLANET_RADIUS, chartFrame, offsetOnSphere, vecToLatLon, arcDistance } from './geo.js';
+import { PLANET_RADIUS, chartFrame, offsetOnSphere, sphereToLocal, vecToLatLon, arcDistance, directionTo, moveAlong } from './geo.js';
+import { createMonuments, planMonument, rectGap } from './monuments.js';
 
 const UNIT_SCALE = new THREE.Vector3(1, 1, 1);
 const ROAD_WIDTH = 13;
@@ -11,6 +13,18 @@ const ROAD_STEP = 3;
 const LAMP_SPACING = 30;
 const BEACON_CLEARANCE = 22;
 const TRAFFIC_COLORS = Object.freeze([0xd9dde3, 0x2a2f38, 0x9a1c22, 0x1d3b6a, 0xc8a24a, 0x4a4f57]);
+const TREE_CLEARANCE = 3;
+const NEIGHBOUR_RANGE = 160; // how far outside a hub another hub's stops and roads still matter to it
+const NESTED_HUB_MARGIN = 12;
+const AUTOPILOT_FLY_DISTANCE = 110; // physics.js: the autopilot drives trips up to this long and flies longer ones
+const TRIP_SPAN = 260; // how much of a trip's final run into a stop is checked against monuments
+const MONUMENT_REACH_MARGIN = 6;
+const RAIL_LINE = Object.freeze([[0, -78], [0, -40], [0, 0], [-10, 30], [-29, 78]]);
+/** Ground the set pieces below already occupy (hub chart rectangles), so monuments are sited clear of them. */
+const SET_PIECE_ZONES = Object.freeze({
+  vancouver: [{ minE: -130, maxE: 220, minN: 100, maxN: 240 }], // north shore mountains
+  northbay: [{ minE: -3, maxE: 13, minN: -31, maxN: 35 }, { minE: -71, maxE: -21, minN: -7, maxN: 31 }], // station and train, lake
+});
 
 // Per-hub look. `cores` are dense centres: [east, north, radius, maxHeight].
 const STYLES = Object.freeze({
@@ -222,31 +236,6 @@ function setPieces(hub, rnd) {
       group.add(peak, cap);
     }
   }
-  if (hub.id === 'seattle') {
-    // A slim observation tower, the skyline's signature.
-    const steel = new THREE.MeshStandardMaterial({ color: 0xcfd6e0, metalness: 0.7, roughness: 0.35 });
-    const glow = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.3, 0.8) });
-    const tower = new THREE.Group();
-    tower.add(new THREE.Mesh(new THREE.CylinderGeometry(0.9, 2.6, 46, 10).translate(0, 23, 0), steel));
-    tower.add(new THREE.Mesh(new THREE.CylinderGeometry(7.5, 3, 3.2, 24).translate(0, 47, 0), steel));
-    tower.add(new THREE.Mesh(new THREE.CylinderGeometry(7.6, 7.6, 0.5, 24).translate(0, 48.2, 0), glow));
-    tower.add(new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.5, 9, 6).translate(0, 54, 0), steel));
-    tower.applyMatrix4(placement(hub, 17, 9, 0, new THREE.Vector3(1, 1, 1)));
-    tower.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-    group.add(tower);
-  }
-  if (hub.id === 'mumbai') {
-    // A basalt gateway arch by the water side of the city.
-    const stone = new THREE.MeshStandardMaterial({ color: 0xb59a6a, roughness: 0.85 });
-    const arch = new THREE.Group();
-    [-7, 7].forEach((x) => arch.add(new THREE.Mesh(new THREE.BoxGeometry(5, 17, 6).translate(x, 8.5, 0), stone)));
-    arch.add(new THREE.Mesh(new THREE.BoxGeometry(21, 5, 6.6).translate(0, 19.5, 0), stone));
-    [-8.5, 8.5].forEach((x) => arch.add(new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.6, 6, 8).translate(x, 25, 0), stone)));
-    arch.add(new THREE.Mesh(new THREE.SphereGeometry(4, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 22, 0), stone));
-    arch.applyMatrix4(placement(hub, 16, -8, 0, new THREE.Vector3(1, 1, 1), 0.5));
-    arch.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-    group.add(arch);
-  }
   if (hub.id === 'northbay') {
     const steel = new THREE.MeshStandardMaterial({ color: 0xd8dde6, metalness: 0.7, roughness: 0.3 });
     const band = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 0.25, 0.2) });
@@ -273,6 +262,72 @@ function setPieces(hub, rnd) {
   return group;
 }
 
+/** One hub's stops, roads and rail in its own chart coordinates. */
+function hubLayout(hub, landmarks) {
+  const stops = landmarks.filter((l) => l.hub === hub.id);
+  const roads = stops.length > 1 ? planRoads(stops) : [];
+  const rail = hub.id === 'northbay' ? [subdivide(RAIL_LINE)] : [];
+  return { hub, stops, roads, rail, samples: [...roads, ...rail].flat() };
+}
+
+/** Buildable test for a hub: on land and not inside a smaller hub that overlaps it (that hub builds its own city). */
+function landTest(hub, hubs, isLand, margin = 0) {
+  const nested = hubs.filter((other) => other !== hub && other.radius < hub.radius);
+  return (e, n) => {
+    const point = offsetOnSphere(hub.p, e, n);
+    if (nested.some((other) => arcDistance(point, other.p) < other.radius + margin)) return false;
+    const q = vecToLatLon(point);
+    return isLand(q.lat, q.lon);
+  };
+}
+
+/**
+ * The final run of every autopilot trip that ends at a stop in or near `hub`, in the hub's chart: the autopilot
+ * heads straight for its target along the great circle, so each is a straight line into the stop `to`.
+ */
+function tripsInto(hub, places, near) {
+  return places.flatMap((stop) => {
+    const to = sphereToLocal(hub.p, stop);
+    if (!near(to)) return [];
+    return places.filter((other) => other !== stop).map((other) => {
+      const arc = arcDistance(stop, other);
+      const length = Math.min(arc, TRIP_SPAN);
+      const from = sphereToLocal(hub.p, moveAlong(stop, directionTo(stop, other), length / PLANET_RADIUS).p);
+      return { to, from, length, flight: arc > AUTOPILOT_FLY_DISTANCE };
+    });
+  });
+}
+
+/**
+ * Where each hub's monument stands, keyed by hub id (null when no clear ground was found). Small hubs choose
+ * first so a larger hub overlapping them plans around their pick, and every hub also keeps clear of its
+ * neighbours' stops and roads. `p` and `reach` locate the monument on the planet as a circle.
+ */
+function planMonuments(layouts, hubs, isLand) {
+  const bySize = [...layouts].sort((a, b) => a.hub.radius - b.hub.radius);
+  const places = layouts.flatMap(({ hub, stops }) => stops.map((stop) => offsetOnSphere(hub.p, stop.at[0], stop.at[1])));
+  return bySize.reduce((sites, layout) => {
+    const { hub } = layout;
+    const others = layouts.filter((other) => other !== layout);
+    const near = (point) => Math.hypot(point[0], point[1]) < hub.radius + NEIGHBOUR_RANGE;
+    const fromOther = (other, [e, n]) => sphereToLocal(hub.p, offsetOnSphere(other.hub.p, e, n));
+    const taken = Object.values(sites).filter(Boolean);
+    const land = landTest(hub, hubs, isLand, NESTED_HUB_MARGIN);
+    const site = planMonument(hub.id, {
+      stops: layout.stops.map((stop) => stop.at),
+      otherStops: others.flatMap((other) => other.stops.map((stop) => fromOther(other, stop.at))).filter(near),
+      samples: [...layout.samples, ...others.flatMap((other) => other.samples.map((sample) => fromOther(other, sample))).filter(near)],
+      zones: SET_PIECE_ZONES[hub.id] ?? [],
+      trips: tripsInto(hub, places, near),
+      onLand: (e, n) => land(e, n) && taken.every((other) => arcDistance(offsetOnSphere(hub.p, e, n), other.p) > other.reach),
+    });
+    if (!site) return { ...sites, [hub.id]: null };
+    const { minE, maxE, minN, maxN } = site.bounds;
+    const p = offsetOnSphere(hub.p, (minE + maxE) / 2, (minN + maxN) / 2);
+    return { ...sites, [hub.id]: { ...site, p, reach: Math.hypot(maxE - minE, maxN - minN) / 2 + MONUMENT_REACH_MARGIN } };
+  }, {});
+}
+
 /**
  * Build every hub's district.
  * @param {THREE.Scene} scene
@@ -297,31 +352,35 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
   const trafficGeometry = new THREE.BoxGeometry(1.9, 1.15, 4.3).translate(0, 0.75, 0);
   const trafficMaterial = new THREE.MeshStandardMaterial({ roughness: 0.35, metalness: 0.6, emissive: 0xffe2b0, emissiveIntensity: 0 });
   const traffic = [];
+  const monuments = createMonuments();
+  const layouts = hubs.map((hub) => hubLayout(hub, landmarks));
+  const sites = planMonuments(layouts, hubs, isLand);
 
-  const colliders = hubs.map((hub) => {
+  const colliders = layouts.map(({ hub, stops, roads, rail, samples }) => {
     const style = STYLES[hub.id];
     const rnd = mulberry32(style.seed);
-    const stops = landmarks.filter((l) => l.hub === hub.id);
-    const roads = stops.length > 1 ? planRoads(stops) : [];
-    const rail = hub.id === 'northbay' ? [subdivide([[0, -78], [0, -40], [0, 0], [-10, 30], [-29, 78]])] : [];
-    const samples = [...roads, ...rail].flat();
-    // Buildable = on land and not inside a smaller hub that overlaps this one (that hub builds its own city).
-    const nested = hubs.filter((other) => other !== hub && other.radius < hub.radius);
-    const onLand = (e, n) => {
-      const point = offsetOnSphere(hub.p, e, n);
-      if (nested.some((other) => arcDistance(point, other.p) < other.radius)) return false;
-      const q = vecToLatLon(point);
-      return isLand(q.lat, q.lon);
-    };
+    const onLand = landTest(hub, hubs, isLand);
     const roadGap = (e, n) => samples.reduce((best, s) => Math.min(best, Math.hypot(s[0] - e, s[1] - n)), Infinity);
     const beaconGap = (e, n) => stops.reduce((best, s) => Math.min(best, Math.hypot(s.at[0] - e, s.at[1] - n)), Infinity);
+    // This hub's monument (a rectangle) and any neighbouring hub's monument that reaches into this district
+    // (a circle in this hub's chart): buildings and trees keep out of both.
+    const site = sites[hub.id];
+    const plaza = site ? site.plaza : 0;
+    const neighbours = Object.entries(sites)
+      .filter(([id, other]) => other && id !== hub.id)
+      .map(([, other]) => ({ at: sphereToLocal(hub.p, other.p), reach: other.reach }))
+      .filter((other) => Math.hypot(other.at[0], other.at[1]) < hub.radius + NEIGHBOUR_RANGE);
+    const monumentGap = (e, n) => (site ? rectGap(site.bounds, e, n) : Infinity);
+    const neighbourGap = (e, n) => neighbours.reduce((best, m) => Math.min(best, Math.hypot(m.at[0] - e, m.at[1] - n) - m.reach), Infinity);
 
     const group = new THREE.Group();
     if (roads.length) group.add(new THREE.Mesh(ribbonGeometry(hub, roads, ROAD_WIDTH, ROAD_HEIGHT), roadMaterial));
     if (rail.length) group.add(new THREE.Mesh(ribbonGeometry(hub, rail, 4.4, ROAD_HEIGHT + 0.02), railMaterial));
 
-    // Buildings on a jittered grid: tall and dense near each core, sparse elsewhere.
+    // Buildings on a jittered grid: tall and dense near each core, sparse elsewhere. A lot cleared for a
+    // monument still draws its random numbers and keeps its footprint, so the rest of the city does not move.
     const boxes = [];
+    const footprints = [];
     const matrices = [];
     const colors = [];
     for (let e = -hub.radius; e <= hub.radius; e += 21) {
@@ -338,29 +397,38 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
         const d = 9 + rnd() * 8;
         const h = 7 + rnd() ** 1.7 * core.h * (0.35 + core.w);
         if (roadGap(je, jn) < ROAD_WIDTH / 2 + Math.max(w, d) / 2 + 3 || beaconGap(je, jn) < BEACON_CLEARANCE + 6 || !onLand(je, jn)) continue;
+        const color = new THREE.Color(style.palette[Math.floor(rnd() * style.palette.length)]);
+        const crown = h > 34 ? h * (0.18 + rnd() * 0.2) : 0; // tall towers get a set-back crown
+        const footprint = { minE: je - w / 2, maxE: je + w / 2, minN: jn - d / 2, maxN: jn + d / 2, height: h };
+        footprints.push(footprint);
+        if (monumentGap(je, jn) < Math.max(w, d) / 2 + plaza || neighbourGap(je, jn) < Math.max(w, d) / 2) continue;
         matrices.push(placement(hub, je, jn, -0.2, new THREE.Vector3(w, h, d)));
-        colors.push(new THREE.Color(style.palette[Math.floor(rnd() * style.palette.length)]));
-        boxes.push({ minE: je - w / 2, maxE: je + w / 2, minN: jn - d / 2, maxN: jn + d / 2, height: h });
-        if (h > 34) { // tall towers get a set-back crown
-          matrices.push(placement(hub, je, jn, h - 0.2, new THREE.Vector3(w * 0.62, h * (0.18 + rnd() * 0.2), d * 0.62)));
-          colors.push(colors[colors.length - 1]);
+        colors.push(color);
+        boxes.push(footprint);
+        if (crown) {
+          matrices.push(placement(hub, je, jn, h - 0.2, new THREE.Vector3(w * 0.62, crown, d * 0.62)));
+          colors.push(color);
         }
       }
     }
     if (matrices.length) group.add(instanced(unitBox, buildings, matrices, colors));
 
-    // Trees anywhere that is land, off the road and clear of buildings and beacons.
+    // Trees anywhere that is land, off the road and clear of buildings, beacons and monuments.
     const tree = treeGeometry(style.tree);
     const trunks = [];
-    for (let i = 0; i < style.trees * 4 && trunks.length < style.trees; i += 1) {
+    let planted = 0;
+    for (let i = 0; i < style.trees * 4 && planted < style.trees; i += 1) {
       const a = rnd() * Math.PI * 2;
       const r = Math.sqrt(rnd()) * (hub.radius + 30);
       const e = Math.cos(a) * r;
       const n = Math.sin(a) * r;
-      const clear = boxes.every((b) => e < b.minE - 3 || e > b.maxE + 3 || n < b.minN - 3 || n > b.maxN + 3);
+      const clear = footprints.every((b) => e < b.minE - 3 || e > b.maxE + 3 || n < b.minN - 3 || n > b.maxN + 3);
       if (!clear || roadGap(e, n) < ROAD_WIDTH / 2 + 3 || beaconGap(e, n) < BEACON_CLEARANCE || !onLand(e, n)) continue;
       const s = 0.7 + rnd() * 0.9;
-      trunks.push(placement(hub, e, n, -0.1, new THREE.Vector3(s, s * (0.85 + rnd() * 0.4), s), rnd() * 6));
+      const matrix = placement(hub, e, n, -0.1, new THREE.Vector3(s, s * (0.85 + rnd() * 0.4), s), rnd() * 6);
+      planted += 1;
+      if (monumentGap(e, n) < TREE_CLEARANCE || neighbourGap(e, n) < TREE_CLEARANCE) continue;
+      trunks.push(matrix);
     }
     if (trunks.length) {
       group.add(instanced(tree.trunk, new THREE.MeshStandardMaterial({ color: 0x3a2a1c, roughness: 1 }), trunks));
@@ -408,8 +476,18 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
     }
 
     group.add(setPieces(hub, rnd));
+    if (!site) {
+      scene.add(group);
+      return { origin: hub.p, radius: hub.radius, boxes };
+    }
+    // The monument: solid to the car, and the collider grows to cover it where it stands beyond the hub's edge.
+    const monument = monuments.build(hub.id);
+    monument.applyMatrix4(placement(hub, site.e, site.n, 0, UNIT_SCALE, site.yaw));
+    group.add(monument);
     scene.add(group);
-    return { origin: hub.p, radius: hub.radius, boxes };
+    const { minE, maxE, minN, maxN } = site.bounds;
+    const farCorner = Math.hypot(Math.max(Math.abs(minE), Math.abs(maxE)), Math.max(Math.abs(minN), Math.abs(maxN)));
+    return { origin: hub.p, radius: Math.max(hub.radius, farCorner + MONUMENT_REACH_MARGIN), boxes: [...boxes, ...site.boxes] };
   });
 
   return {
@@ -420,6 +498,7 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
       roadMaterial.emissiveIntensity = n * 0.7;
       lampGlow.color.setRGB(2.6 * n + 0.05, 2.0 * n + 0.05, 1.2 * n + 0.04);
       trafficMaterial.emissiveIntensity = n * 0.35;
+      monuments.setNight(n);
     },
     /** Move the traffic. Only the district the player is near is animated. */
     update(time, carP) {

@@ -3,6 +3,9 @@
 // HUBS are real places on the planet (lat/lon of the hub's centre, slightly inland so stops sit on land).
 // Each LANDMARK belongs to a hub and sits at `at: [east, north]` world units from that hub's centre
 // (1 unit ≈ 4 km). Add an entry and a beacon, a destination and a resume item appear automatically.
+//
+// ROLES (bottom of this file) are the role-specific resume views. Each one picks and orders landmark ids,
+// certification ids and skill group labels; add a new landmark id to a role's `items` to show it there.
 
 export const PROFILE = Object.freeze({
   name: 'Pranay Ratan',
@@ -93,12 +96,12 @@ export const SKILLS = Object.freeze([
 ]);
 
 export const CERTIFICATIONS = Object.freeze([
-  { name: 'Microsoft Certified: Fabric Data Engineer Associate (DP-700)', issuer: 'Microsoft', date: 'Sep 2026' },
-  { name: 'OCI 2025 Certified Data Science Professional', issuer: 'Oracle', date: 'Oct 2025' },
-  { name: 'Academy Accreditation: Generative AI Fundamentals', issuer: 'Databricks', date: 'Nov 2025' },
-  { name: 'Generative AI', issuer: 'Google Cloud', date: '' },
-  { name: 'Getting Started with AI on Jetson Nano', issuer: 'NVIDIA', date: 'Feb 2026' },
-  { name: 'Introduction to Agent Skills', issuer: 'Anthropic', date: 'Mar 2026' },
+  { id: 'dp-700', name: 'Microsoft Certified: Fabric Data Engineer Associate (DP-700)', issuer: 'Microsoft', date: 'Sep 2026' },
+  { id: 'oci-data-science', name: 'OCI 2025 Certified Data Science Professional', issuer: 'Oracle', date: 'Oct 2025' },
+  { id: 'databricks-genai', name: 'Academy Accreditation: Generative AI Fundamentals', issuer: 'Databricks', date: 'Nov 2025' },
+  { id: 'google-genai', name: 'Generative AI', issuer: 'Google Cloud', date: '' },
+  { id: 'nvidia-jetson', name: 'Getting Started with AI on Jetson Nano', issuer: 'NVIDIA', date: 'Feb 2026' },
+  { id: 'anthropic-agent-skills', name: 'Introduction to Agent Skills', issuer: 'Anthropic', date: 'Mar 2026' },
 ]);
 
 const GH = 'https://github.com/pranay-ratan';
@@ -117,12 +120,8 @@ export const LANDMARKS = Object.freeze([
     body: 'From Mumbai to Burnaby Mountain to North Bay, and back again. I study Data Science at SFU and build data products, dashboards and automation that turn messy data into decisions. Very little of it went according to plan, and that turned out to be the point: the side quests are where I levelled up.',
     bullets: [
       'Every beacon on this planet is a dot from my story, placed where it happened.',
-      'Drive up to a beacon to open it, or press M and let autopilot fly you there.',
-      'Five places to visit: Metro Vancouver, Seattle, North Bay, Montréal and Navi Mumbai.',
-    ],
-    photos: [
-      { src: 'photos/snow.jpg', alt: 'Pranay winding up to throw a snowball on a snowy day at SFU', caption: 'A kid from Mumbai meets real snow' },
-      { src: 'photos/plane.jpg', alt: 'View from the cockpit of a small plane with a hand on the controls', caption: 'Yes, that is me flying a plane' },
+      'Pull up to a beacon to open its card, or press M and let autopilot fly you there.',
+      'Five places on the route: Metro Vancouver, Seattle, North Bay, Montréal and Navi Mumbai.',
     ],
     tags: [],
     links: [],
@@ -538,3 +537,75 @@ export const LANDMARKS = Object.freeze([
     links: [{ label: 'Code', url: `${GH}/Indian-Flag-Moon-Landing` }],
   },
 ]);
+
+// ───────────────────────────── Role-specific resumes ─────────────────────────────
+// Every role is a view over the content above: nothing here states a fact that is not already in LANDMARKS,
+// SKILLS or CERTIFICATIONS. `sections` is the order the resume renders in (category keys; `certification`
+// and `skills` render from CERTIFICATIONS and SKILLS), `items` are landmark ids ordered by relevance.
+
+const ALL_SECTIONS = ['experience', 'community', 'education', 'certification', 'project', 'hackathon', 'skills'];
+const LISTED_SECTIONS = ALL_SECTIONS.filter((section) => section !== 'certification' && section !== 'skills');
+
+const freezeRole = (role) => Object.freeze({
+  ...role,
+  sections: Object.freeze([...role.sections]),
+  items: Object.freeze([...role.items]),
+  certifications: Object.freeze([...role.certifications]),
+  skills: Object.freeze([...role.skills]),
+});
+
+export const ROLES = Object.freeze([
+  {
+    id: 'all',
+    label: 'All',
+    hash: '#resume',
+    headline: PROFILE.tagline,
+    summary: LANDMARKS.find((lm) => lm.id === 'about').body,
+    showPhotos: true,
+    sections: ALL_SECTIONS,
+    items: LANDMARKS.filter((lm) => LISTED_SECTIONS.includes(lm.category)).map((lm) => lm.id),
+    certifications: CERTIFICATIONS.map((cert) => cert.id),
+    skills: SKILLS.map((group) => group.label),
+  },
+  {
+    id: 'bi',
+    label: 'BI / Data Analyst',
+    hash: '#resume-bi',
+    headline: 'BI / Data Analyst · Power BI, Microsoft Fabric, T-SQL',
+    summary: 'Data Science student at Simon Fraser University with a Business Intelligence co-op at the Ontario Northland Transportation Commission, delivering leadership KPI reporting to Ontario\'s Ministry of Transportation. Built Power BI data models on Azure Dataflows and Fabric tracking 15+ operational KPIs, wrote T-SQL across 6 source systems to reconcile 20+ datasets, and automated reporting with Power Automate, Power Apps and Copilot Studio agents. Microsoft Certified: Fabric Data Engineer Associate (DP-700).',
+    showPhotos: false,
+    sections: ['experience', 'project', 'hackathon', 'skills', 'certification', 'education'],
+    items: ['ontario-northland', 'beedie-ra', 'sfss-vp', 'vancouver-risk', 'rail', 'airbnb', 'pitchers', 'clearthread', 'sfu'],
+    certifications: ['dp-700', 'oci-data-science'],
+    skills: ['Analytics & BI', 'Languages', 'Data Engineering', 'Cloud & Automation', 'AI & LLM'],
+  },
+  {
+    id: 'data-engineer',
+    label: 'Data Engineer',
+    hash: '#resume-data-engineer',
+    headline: 'Data Engineer · Microsoft Fabric, Databricks, PySpark, SQL',
+    summary: 'Data Science student at Simon Fraser University and Microsoft Certified Fabric Data Engineer Associate (DP-700). Built Power BI data models on Azure Dataflows and Fabric and reconciled 20+ datasets across 6 source systems in T-SQL at Ontario Northland, plus Python/T-SQL ETL pipelines loading REST API data into MySQL across 10,000+ healthcare records. Works with Databricks and PySpark too: deployed a Databricks LLM agent for record classification and built equity factors with Spark window functions.',
+    showPhotos: false,
+    sections: ['experience', 'project', 'hackathon', 'skills', 'certification', 'education'],
+    items: ['ontario-northland', 'beedie-ra', 'sfss-vp', 'ensc-ra', 'tsx', 'agent-observability', 'rail', 'wellbeing', 'airbnb', 'sfu'],
+    certifications: ['dp-700', 'databricks-genai', 'oci-data-science'],
+    skills: ['Data Engineering', 'Languages', 'Cloud & Automation', 'Analytics & BI', 'AI & LLM'],
+  },
+  {
+    id: 'ml',
+    label: 'ML / AI Engineer',
+    hash: '#resume-ml',
+    headline: 'ML / AI Engineer · computer vision, LLM agents, RAG',
+    summary: 'Data Science student at Simon Fraser University building computer vision models and LLM agents. Fine-tuned YOLO object detection models in TensorFlow for robotic vision research, deployed a Databricks LLM agent for record classification that cut document review time 35%, and architected WellbeingAI, a 6-agent + supervisor system with RAG retrieval scoring crisis risk at 87% accuracy. Won the CloudForce side track (Most Viral) at DubHacks \'26 with Saykind, where people with aphasia practise with a patient Claude-powered AI barista.',
+    showPhotos: false,
+    sections: ['experience', 'hackathon', 'project', 'skills', 'certification', 'education'],
+    items: ['ensc-ra', 'sfss-vp', 'beedie-ra', 'ontario-northland', 'wellbeing', 'saykind', 'agent-observability', 'rail', 'tsx', 'sfu'],
+    certifications: ['oci-data-science', 'databricks-genai', 'anthropic-agent-skills', 'nvidia-jetson', 'google-genai'],
+    skills: ['AI & LLM', 'Languages', 'Analytics & BI', 'Data Engineering', 'Cloud & Automation'],
+  },
+].map(freezeRole));
+
+/** The role a resume deep link points at (`#resume`, `#resume-bi`, ...), or null for any other hash. */
+export function roleForHash(hash) {
+  return ROLES.find((role) => role.hash === hash) ?? null;
+}

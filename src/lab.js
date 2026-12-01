@@ -1,9 +1,11 @@
 // Developer page: renders the roadster in a neutral studio from several fixed angles in one frame.
-// Open lab.html. Add ?view=N to fill the window with a single view, ?fly=1 to show flight mode.
+// Open lab.html. Add ?view=N to fill the window with a single view, ?fly=1 to show flight mode,
+// ?door=0..1 to lift the driver's door, ?board=SECONDS to freeze the boarding scene at that moment
+// (filmed by its own camera unless ?view or ?cam is given), ?board=play to loop it.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createRoadster } from './car.js';
-import { createDriver, playBoarding } from './driver.js';
+import { createDriver, playBoarding, boardingCamera, BOARDING_SECONDS } from './driver.js';
 
 const VIEWS = Object.freeze([
   { name: 'side', pos: [11.5, 0.9, 0], look: [0, 0.6, 0] },
@@ -19,7 +21,10 @@ const VIEWS = Object.freeze([
 const COLUMNS = 3;
 
 const params = new URLSearchParams(location.search);
-const single = params.has('view') ? Number(params.get('view')) : null;
+const boarding = params.has('board');
+const single = params.has('cam') ? 0 : params.has('view') ? Number(params.get('view')) : boarding ? 0 : null;
+const filmed = boarding && !params.has('cam') && !params.has('view');
+const CHASE_SHOT = Object.freeze({ pos: [0, 3.4, -9.5], look: [0, 1.2, 6], fov: 60 });
 const flying = params.get('fly') === '1';
 const night = Number(params.get('night') ?? 0);
 
@@ -49,14 +54,19 @@ scene.add(floor);
 const car = createRoadster();
 scene.add(car.root);
 if (flying) car.root.position.y = 1.2;
-// ?board=SECONDS freezes the boarding scene at that moment (e.g. board=2.4 shows the door up).
-const boardAt = params.has('board') ? Number(params.get('board')) : null;
 const driver = createDriver();
 driver.group.visible = false;
 car.root.add(driver.group);
 
-const cameras = VIEWS.map((v) => {
-  const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
+// ?cam=x,y,z&look=x,y,z[&fov=deg] adds a free camera as the single view.
+const vec = (key) => params.get(key).split(',').map(Number);
+const views = params.has('cam')
+  ? [{ name: 'free', pos: vec('cam'), look: params.has('look') ? vec('look') : [0, 0.6, 0] }]
+  : VIEWS;
+const fov = Number(params.get('fov') ?? 30);
+
+const cameras = views.map((v) => {
+  const camera = new THREE.PerspectiveCamera(fov, 1, 0.1, 100);
   camera.position.set(...v.pos);
   camera.lookAt(...v.look);
   return camera;
@@ -65,7 +75,9 @@ const cameras = VIEWS.map((v) => {
 const clock = new THREE.Clock();
 function frame() {
   const dt = clock.getDelta();
+  const boardAt = !boarding ? null : params.get('board') === 'play' ? clock.elapsedTime % (BOARDING_SECONDS + 1) : Number(params.get('board'));
   if (boardAt !== null) playBoarding(driver, car.setDoor, boardAt);
+  else if (params.has('door')) car.setDoor(Number(params.get('door')));
   car.update({ speed: flying ? 40 : boardAt !== null ? 0 : 6, steer: 0, flying, boost: flying, braking: false, night, dt });
   const w = window.innerWidth;
   const h = window.innerHeight;
@@ -84,6 +96,12 @@ function frame() {
     renderer.setViewport(x, y, vw, vh);
     renderer.setScissor(x, y, vw, vh);
     camera.aspect = vw / vh;
+    if (filmed) {
+      const shot = boardingCamera(boardAt, camera.aspect, CHASE_SHOT);
+      camera.position.set(...shot.pos);
+      camera.lookAt(...shot.look);
+      camera.fov = shot.fov;
+    }
     camera.updateProjectionMatrix();
     renderer.render(scene, camera);
   });

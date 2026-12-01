@@ -218,43 +218,134 @@ export function createBodyGeometry() {
 /** Where the driver's door is cut: left side (+x), between the shut lines, sill to roof rail. */
 export const DOOR = Object.freeze({ rearZ: -0.55, frontZ: 0.72, frontLean: 0.22, minSpan: 3, maxSpan: 8, minX: 0.3 });
 
-/**
- * Lift the driver's door out of the body shell as its own mesh, so it can swing open.
- * @param {THREE.BufferGeometry} body geometry from createBodyGeometry()
- * @returns {THREE.BufferGeometry}
- */
-export function extractDoorGeometry(body) {
-  const pos = body.attributes.position;
-  const span = body.attributes.aSpan;
-  const inDoor = (v) => {
-    const x = pos.getX(v);
-    const y = pos.getY(v);
-    const z = pos.getZ(v);
-    const s = span.getX(v);
-    return x > DOOR.minX && s >= DOOR.minSpan && s <= DOOR.maxSpan && z >= DOOR.rearZ && z <= DOOR.frontZ + (y - 0.3) * DOOR.frontLean;
-  };
-  const index = body.index.array;
-  const remap = new Map();
+/** Signed distances to the two shut lines (positive = on the door's side of the line). */
+const SHUT_LINES = Object.freeze([
+  (v) => v.z - DOOR.rearZ,
+  (v) => DOOR.frontZ + (v.y - 0.3) * DOOR.frontLean - v.z,
+]);
+
+/** Collects triangles of shared vertex records into an indexed geometry. */
+function createMeshBuilder() {
+  const slot = new Map();
   const positions = [];
   const normals = [];
   const spans = [];
   const indices = [];
-  const take = (v) => {
-    if (!remap.has(v)) {
-      remap.set(v, positions.length / 3);
-      positions.push(pos.getX(v), pos.getY(v), pos.getZ(v));
-      normals.push(body.attributes.normal.getX(v), body.attributes.normal.getY(v), body.attributes.normal.getZ(v));
-      spans.push(span.getX(v));
+  const indexOf = (v) => {
+    if (!slot.has(v)) {
+      slot.set(v, positions.length / 3);
+      positions.push(v.x, v.y, v.z);
+      normals.push(v.nx, v.ny, v.nz);
+      spans.push(v.s);
     }
-    return remap.get(v);
+    return slot.get(v);
   };
+  return {
+    add(polygon) {
+      for (let i = 1; i < polygon.length - 1; i += 1) indices.push(indexOf(polygon[0]), indexOf(polygon[i]), indexOf(polygon[i + 1]));
+    },
+    build() {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+      geometry.setAttribute('aSpan', new THREE.Float32BufferAttribute(spans, 1));
+      geometry.setIndex(indices);
+      geometry.computeBoundingSphere();
+      return geometry;
+    },
+  };
+}
+
+/**
+ * Split a convex polygon along the zero line of `distance`. Points where an edge crosses the line are
+ * created once per edge (cached), so both halves, and neighbouring triangles, share them exactly.
+ */
+function splitPolygon(polygon, distance, cache) {
+  const inside = [];
+  const outside = [];
+  polygon.forEach((a, i) => {
+    const b = polygon[(i + 1) % polygon.length];
+    const da = distance(a);
+    const db = distance(b);
+    (da >= 0 ? inside : outside).push(a);
+    if ((da >= 0) === (db >= 0)) return;
+    const [lo, hi] = a.id < b.id ? [a, b] : [b, a];
+    const key = `${lo.id}:${hi.id}`;
+    if (!cache.has(key)) {
+      const t = distance(lo) / (distance(lo) - distance(hi));
+      const lerp = (field) => lo[field] + (hi[field] - lo[field]) * t;
+      const n = new THREE.Vector3(lerp('nx'), lerp('ny'), lerp('nz')).normalize();
+      cache.set(key, { id: cache.nextId(), x: lerp('x'), y: lerp('y'), z: lerp('z'), nx: n.x, ny: n.y, nz: n.z, s: lerp('s') });
+    }
+    const cut = cache.get(key);
+    inside.push(cut);
+    outside.push(cut);
+  });
+  return { inside, outside };
+}
+
+/**
+ * Cut the driver's door out of the body shell along its shut lines. Triangles that straddle a line
+ * are split on it, so both the door and the opening get clean, straight edges that match exactly.
+ * @param {THREE.BufferGeometry} body geometry from createBodyGeometry()
+ * @returns {{ shell: THREE.BufferGeometry, door: THREE.BufferGeometry }}
+ */
+export function splitDoor(body) {
+  const { position, normal, aSpan } = body.attributes;
+  const vertices = Array.from({ length: position.count }, (_, v) => ({
+    id: v,
+    x: position.getX(v), y: position.getY(v), z: position.getZ(v),
+    nx: normal.getX(v), ny: normal.getY(v), nz: normal.getZ(v),
+    s: aSpan.getX(v),
+  }));
+  let nextId = position.count;
+  const caches = SHUT_LINES.map(() => Object.assign(new Map(), { nextId: () => { nextId += 1; return nextId; } }));
+  const inPanel = (v) => v.x > DOOR.minX && v.s >= DOOR.minSpan && v.s <= DOOR.maxSpan;
+
+  const shell = createMeshBuilder();
+  const door = createMeshBuilder();
+  const index = body.index.array;
+  const others = [];
   for (let i = 0; i < index.length; i += 3) {
-    if (inDoor(index[i]) && inDoor(index[i + 1]) && inDoor(index[i + 2])) indices.push(take(index[i]), take(index[i + 1]), take(index[i + 2]));
+    const triangle = [vertices[index[i]], vertices[index[i + 1]], vertices[index[i + 2]]];
+    if (!triangle.every(inPanel)) {
+      others.push(triangle);
+      continue;
+    }
+    const remaining = SHUT_LINES.reduce((polygon, distance, line) => {
+      if (polygon.length < 3) return polygon;
+      const { inside, outside } = splitPolygon(polygon, distance, caches[line]);
+      if (outside.length >= 3) shell.add(outside);
+      return inside;
+    }, triangle);
+    if (remaining.length >= 3) door.add(remaining);
   }
-  const door = new THREE.BufferGeometry();
-  door.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  door.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  door.setAttribute('aSpan', new THREE.Float32BufferAttribute(spans, 1));
-  door.setIndex(indices);
-  return door;
+  // A panel next to the door shares an edge with it. Where a shut line split that edge, give the
+  // neighbour the same point, so the skin stays watertight (no T-junctions at the door's corners).
+  const cutOn = (a, b) => {
+    const key = a.id < b.id ? `${a.id}:${b.id}` : `${b.id}:${a.id}`;
+    return caches.map((cache) => cache.get(key)).find(Boolean);
+  };
+  others.forEach((triangle) => {
+    const edge = [0, 1, 2].find((i) => cutOn(triangle[i], triangle[(i + 1) % 3]));
+    if (edge === undefined) {
+      shell.add(triangle);
+      return;
+    }
+    const [a, b, c] = [triangle[edge], triangle[(edge + 1) % 3], triangle[(edge + 2) % 3]];
+    shell.add([cutOn(a, b), b, c, a]);
+  });
+  return { shell: shell.build(), door: door.build() };
+}
+
+/**
+ * The closed outline of the body's cross-section at station z, as [x, y] points (for bulkheads).
+ * @param {number} z
+ * @param {number} [inset] shrink factor toward the section's middle, so a panel sits just inside the skin
+ */
+export function sectionOutline(z, inset = 1) {
+  const right = sectionControlPoints(z);
+  const left = right.slice(1, -1).reverse().map(([x, y]) => [-x, y]);
+  const midY = (right[0][1] + right[right.length - 1][1]) / 2;
+  return [...right, ...left].map(([x, y]) => [x * inset, midY + (y - midY) * inset]);
 }

@@ -185,3 +185,19 @@ kbd { font-family: var(--mono); font-size: 0.72em; padding: 2px 6px; border: 1px
   .nav-status { top: auto; }
   .hub-name { font-size: 13px; }
 }
+
+/* ---------- Photos ---------- */
+.photo { margin: 0; flex: 0 0 auto; }
+.photo img { display: block; width: 100%; border-radius: 10px; background: #10141c; object-fit: cover; }
+.photo figcaption { margin-top: 6px; font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.04em; color: var(--muted); }
+.card-photos { margin: 14px 0 4px; }
+.card-photos .photo img { max-height: 230px; }
+.card-photos.is-multi, .resume-photos { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 6px; scrollbar-width: thin; }
+.card-photos.is-multi .photo { width: 78%; scroll-snap-align: start; }
+.card-photos.is-multi .photo img { height: 190px; }
+.resume-photos { margin: 14px 0 6px; }
+.resume-photos .photo { width: min(300px, 70%); scroll-snap-align: start; }
+.resume-photos .photo img { height: 200px; }
+.resume-about { max-width: 620px; margin: 22px 0 0; line-height: 1.65; color: #d4dae4; font-size: 16px; }
+.intro-story { font-family: var(--mono); font-size: 12px; letter-spacing: 0.08em; color: #9fb0c6; margin: -12px 0 22px; }
+@media (max-width: 720px) { .card-photos .photo img { max-height: 150px; } .card-photos.is-multi .photo img { height: 130px; } }

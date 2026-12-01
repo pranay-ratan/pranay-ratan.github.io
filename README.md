@@ -1,6 +1,6 @@
 # Drive the Portfolio
 
-Pranay Ratan's portfolio as a planet. Visitors fly a faceted electric roadster around a small Earth with real coastlines and land at the places the work happened: Metro Vancouver, Seattle, North Bay (Ontario) and Navi Mumbai (India). Each glowing beacon is a resume item. Drive up to one and its card slides in.
+Pranay Ratan's portfolio as a planet. Visitors fly a faceted electric roadster around a small Earth with real coastlines and land at the places the work happened: Metro Vancouver, Seattle, North Bay (Ontario), Montréal and Navi Mumbai (India). Each glowing beacon is a resume item. Drive up to one and its card slides in.
 
 - **Drive:** W A S D or the arrow keys · **Boost:** Shift
 - **Fly:** F, then Space / C to climb and descend. The higher you go, the faster you travel, all the way to orbit.
@@ -16,7 +16,7 @@ The sun is fixed so each place has its own mood: golden hour in Vancouver, night
 Everything lives in [`src/data.js`](src/data.js):
 
 - `HUBS` are the real places (latitude/longitude of the hub's centre, set slightly inland so stops sit on land).
-- `LANDMARKS` are the stops. Each belongs to a hub and sits at `at: [east, north]` units from that hub's centre (1 unit is about 4 km). It carries `title`, `org`, `date`, `where`, `body`, `bullets`, `tags` and `links`.
+- `LANDMARKS` are the stops. Each belongs to a hub and sits at `at: [east, north]` units from that hub's centre (1 unit is about 4 km). It carries `title`, `org`, `date`, `where`, `body`, `bullets`, `tags`, `links` and optional `photos` (`src`, `alt`, `caption`; image files live in `photos/`).
 - `SKILLS` feeds the Toolbox stop and the resume's skills section.
 
 Add an entry and a new beacon, road, destination and resume item appear automatically. `npm test` checks that stops are not crowded, links are valid and no phone number is published.

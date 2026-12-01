@@ -38,11 +38,28 @@ function bulletList(bullets) {
 
 const metaLine = (lm) => [lm.org, lm.date].filter(Boolean).join(' · ');
 
+/** Photo strip: one large photo, or a swipeable row when there are several. */
+function photoStrip(photos, className) {
+  const strip = el('div', `${className}${photos.length > 1 ? ' is-multi' : ''}`);
+  photos.forEach((photo) => {
+    const figure = el('figure', 'photo');
+    const img = el('img');
+    img.src = photo.src;
+    img.alt = photo.alt;
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    figure.append(img, el('figcaption', null, photo.caption));
+    strip.append(figure);
+  });
+  return strip;
+}
+
 function fillCard(card, lm, category) {
   card.replaceChildren(
     el('div', 'card-kicker', `${category.label} · ${lm.where}`),
     el('h2', 'card-title', lm.title),
     el('div', 'card-sub', metaLine(lm)),
+    ...(lm.photos?.length ? [photoStrip(lm.photos, 'card-photos')] : []),
     el('p', 'card-body', lm.body),
     ...(lm.bullets.length ? [bulletList(lm.bullets)] : []),
     ...(lm.tags.length ? [tagList(lm.tags)] : []),
@@ -56,6 +73,8 @@ function fillCard(card, lm, category) {
 export function buildResume(root, { landmarks, categories, profile, skills }) {
   const header = el('header', 'resume-head');
   header.append(el('h1', null, profile.name), el('p', 'resume-tag', profile.tagline), el('p', 'resume-loc', profile.location), linkList(profile.links));
+  const about = landmarks.find((l) => l.category === 'about');
+  if (about) header.append(el('p', 'resume-about', about.body));
   root.replaceChildren(header);
   const addSection = (title, color, children) => {
     const section = el('section', 'resume-section');
@@ -72,6 +91,7 @@ export function buildResume(root, { landmarks, categories, profile, skills }) {
       head.append(el('h3', null, lm.title), el('span', 'resume-date', lm.date));
       item.append(head, el('div', 'card-sub', [lm.org, lm.where].filter(Boolean).join(' · ')), el('p', null, lm.body));
       if (lm.bullets.length) item.append(bulletList(lm.bullets));
+      if (lm.photos?.length) item.append(photoStrip(lm.photos, 'resume-photos'));
       if (lm.tags.length) item.append(tagList(lm.tags));
       if (lm.links.length) item.append(linkList(lm.links));
       return item;

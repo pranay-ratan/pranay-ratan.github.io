@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { PROFILE, CATEGORIES, HUBS, LANDMARKS, SKILLS } from '../src/data.js';
 
 const MIN_BEACON_SPACING = 40;
@@ -55,4 +57,25 @@ test('all links are https or mailto', () => {
 test('no phone number is published anywhere in the site content', () => {
   const everything = JSON.stringify({ PROFILE, HUBS, LANDMARKS, SKILLS });
   assert.equal(/\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b/.test(everything), false);
+});
+
+test('every photo exists on disk and has alt text and a caption', () => {
+  const photos = LANDMARKS.flatMap((l) => (l.photos ?? []).map((photo) => ({ id: l.id, ...photo })));
+  assert.ok(photos.length > 0, 'expected some photos');
+  for (const photo of photos) {
+    const path = fileURLToPath(new URL(`../${photo.src}`, import.meta.url));
+    assert.ok(existsSync(path), `${photo.id}: missing file ${photo.src}`);
+    assert.ok(photo.alt.length > 10, `${photo.id}: photo needs descriptive alt text`);
+    assert.ok(photo.caption.length > 0, `${photo.id}: photo needs a caption`);
+  }
+});
+
+test('the North Bay co-op does not name the rail programme', () => {
+  const everything = JSON.stringify({ HUBS, LANDMARKS });
+  assert.equal(/northlander/i.test(everything), false);
+});
+
+test('the AWS agent project sits in Montréal and Saykind sits at Seattle', () => {
+  assert.equal(LANDMARKS.find((l) => l.id === 'agent-observability').hub, 'montreal');
+  assert.match(LANDMARKS.find((l) => l.id === 'saykind').where, /Seattle/);
 });

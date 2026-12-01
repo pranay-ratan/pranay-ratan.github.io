@@ -19,6 +19,9 @@ const STYLES = Object.freeze({
   northbay: {
     seed: 7, cores: [[30, 22, 34, 16]], sprawl: 0.05, palette: [0x2a2622, 0x302a25, 0x24262b], tree: 'conifer', trees: 620,
   },
+  montreal: {
+    seed: 21, cores: [[4, 2, 30, 46]], sprawl: 0.06, palette: [0x1d232d, 0x2b2622, 0x252a33, 0x332c27], tree: 'conifer', trees: 160,
+  },
   mumbai: {
     seed: 99, cores: [[10, 0, 58, 48], [-14, 18, 26, 22]], sprawl: 0.16,
     palette: [0x8a5a44, 0x9a7650, 0x6f7f86, 0xb08a5a, 0x7a4e52, 0xa39a86], tree: 'palm', trees: 520,
@@ -196,7 +199,7 @@ function instanced(geometry, material, matrices, colors) {
   return mesh;
 }
 
-/** Vancouver's north shore mountains, North Bay's station, lake and Northlander train. */
+/** Vancouver's north shore mountains, and North Bay's station, lake and passenger train. */
 function setPieces(hub, rnd) {
   const group = new THREE.Group();
   if (hub.id === 'vancouver') {

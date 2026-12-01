@@ -1,0 +1,363 @@
+// City districts on the sphere: roads linking each hub's stops, skylines, trees, street lamps and a few
+// set pieces. Everything is laid out in the hub's flat "chart" coordinates (east, north) and then
+// wrapped onto the planet, so roads, buildings and collision boxes always agree.
+import * as THREE from 'three';
+import { PLANET_RADIUS, chartFrame, offsetOnSphere, vecToLatLon } from './geo.js';
+
+const ROAD_WIDTH = 13;
+const ROAD_HEIGHT = 0.035;
+const ROAD_STEP = 3;
+const LAMP_SPACING = 30;
+const BEACON_CLEARANCE = 22;
+
+// Per-hub look. `cores` are dense centres: [east, north, radius, maxHeight].
+const STYLES = Object.freeze({
+  vancouver: {
+    seed: 42, cores: [[-84, 16, 62, 95], [20, 70, 46, 24], [-106, -60, 30, 60], [96, -66, 40, 30]],
+    sprawl: 0.1, palette: [0x1b222c, 0x232b36, 0x18202a, 0x2a3440], tree: 'conifer', trees: 950,
+  },
+  northbay: {
+    seed: 7, cores: [[30, 22, 34, 16]], sprawl: 0.05, palette: [0x2a2622, 0x302a25, 0x24262b], tree: 'conifer', trees: 620,
+  },
+  mumbai: {
+    seed: 99, cores: [[10, 0, 58, 48], [-14, 18, 26, 22]], sprawl: 0.16,
+    palette: [0x8a5a44, 0x9a7650, 0x6f7f86, 0xb08a5a, 0x7a4e52, 0xa39a86], tree: 'palm', trees: 520,
+  },
+});
+
+function mulberry32(seed) {
+  let a = seed;
+  return () => {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Matrix placing an object at chart (e, n) on the hub: x = east, y = up, z = south. */
+function placement(hub, e, n, height, scale, yaw = 0) {
+  const fr = chartFrame(hub.p, e, n);
+  const east = new THREE.Vector3(...fr.east);
+  const up = new THREE.Vector3(...fr.up);
+  const south = new THREE.Vector3(...fr.north).negate();
+  const m = new THREE.Matrix4().makeBasis(east, up, south);
+  if (yaw) m.multiply(new THREE.Matrix4().makeRotationY(yaw));
+  m.scale(scale);
+  m.setPosition(up.multiplyScalar(PLANET_RADIUS + height));
+  return m;
+}
+
+/** Road network: a minimum spanning tree over the stops plus a few short extra links for loops. */
+function planRoads(stops) {
+  const dist = (a, b) => Math.hypot(a.at[0] - b.at[0], a.at[1] - b.at[1]);
+  const edges = [];
+  const inTree = new Set([0]);
+  while (inTree.size < stops.length) {
+    let best = null;
+    for (const i of inTree) {
+      stops.forEach((_, j) => {
+        if (inTree.has(j)) return;
+        const d = dist(stops[i], stops[j]);
+        if (!best || d < best.d) best = { i, j, d };
+      });
+    }
+    edges.push([best.i, best.j]);
+    inTree.add(best.j);
+  }
+  const has = (i, j) => edges.some(([a, b]) => (a === i && b === j) || (a === j && b === i));
+  stops.forEach((s, i) => {
+    const near = stops.map((t, j) => ({ j, d: dist(s, t) })).filter((x) => x.j !== i).sort((a, b) => a.d - b.d).slice(0, 2);
+    near.forEach(({ j, d }) => { if (d < 78 && !has(i, j)) edges.push([i, j]); });
+  });
+  return edges.map(([i, j], k) => {
+    const a = stops[i].at;
+    const b = stops[j].at;
+    const bend = (k % 2 ? 1 : -1) * 0.14;
+    const c = [(a[0] + b[0]) / 2 - (b[1] - a[1]) * bend, (a[1] + b[1]) / 2 + (b[0] - a[0]) * bend];
+    const count = Math.max(4, Math.ceil(dist(stops[i], stops[j]) / ROAD_STEP));
+    return Array.from({ length: count + 1 }, (_, s) => {
+      const t = s / count;
+      const u = 1 - t;
+      return [u * u * a[0] + 2 * u * t * c[0] + t * t * b[0], u * u * a[1] + 2 * u * t * c[1] + t * t * b[1]];
+    });
+  });
+}
+
+/** Resample a polyline at ROAD_STEP spacing so ribbons hug the sphere and clearance checks see the whole line. */
+function subdivide(line) {
+  return line.slice(1).flatMap((b, i) => {
+    const a = line[i];
+    const count = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / ROAD_STEP));
+    const points = Array.from({ length: count }, (_, s) => [a[0] + ((b[0] - a[0]) * (s + 1)) / count, a[1] + ((b[1] - a[1]) * (s + 1)) / count]);
+    return i === 0 ? [a, ...points] : points;
+  });
+}
+
+/** Ribbon mesh following polylines on the sphere. UV: x across, y along (world units / 12). */
+function ribbonGeometry(hub, lines, width, height) {
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+  for (const line of lines) {
+    const base = positions.length / 3;
+    let along = 0;
+    line.forEach(([e, n], i) => {
+      const prev = line[Math.max(0, i - 1)];
+      const next = line[Math.min(line.length - 1, i + 1)];
+      const dx = next[0] - prev[0];
+      const dy = next[1] - prev[1];
+      const len = Math.hypot(dx, dy) || 1;
+      if (i > 0) along += Math.hypot(e - prev[0], n - prev[1]);
+      [-1, 1].forEach((side) => {
+        const p = offsetOnSphere(hub.p, e + (-dy / len) * side * width / 2, n + (dx / len) * side * width / 2);
+        positions.push(p[0] * (PLANET_RADIUS + height), p[1] * (PLANET_RADIUS + height), p[2] * (PLANET_RADIUS + height));
+        uvs.push(side * 0.5 + 0.5, along / 12);
+      });
+      if (i > 0) {
+        const a = base + (i - 1) * 2;
+        indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      }
+    });
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function roadTextures() {
+  const make = (draw) => {
+    const c = document.createElement('canvas');
+    c.width = 128; c.height = 256;
+    draw(c.getContext('2d'));
+    const t = new THREE.CanvasTexture(c);
+    t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 8;
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  };
+  const lines = (g, edge, dash) => {
+    g.fillStyle = edge; g.fillRect(6, 0, 4, 256); g.fillRect(118, 0, 4, 256);
+    g.fillStyle = dash; g.fillRect(62, 0, 4, 112);
+  };
+  const map = make((g) => { g.fillStyle = '#1d2026'; g.fillRect(0, 0, 128, 256); lines(g, '#c9ced6', '#e0b24a'); });
+  const glow = make((g) => { g.fillStyle = '#000'; g.fillRect(0, 0, 128, 256); lines(g, '#5ab4ff', '#ffb648'); });
+  return { map, glow };
+}
+
+/** Standard material whose shader draws proportioned, randomly lit windows on instanced boxes. */
+function buildingMaterial(nightUniform) {
+  const material = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.35 });
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uNight = nightUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vBld;\nvarying vec3 vBldN;\nvarying float vSeed;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vec3 bScale = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+        vBld = position * bScale; vBldN = normal; vSeed = instanceMatrix[3].x * 0.37 + instanceMatrix[3].z * 0.11;`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uNight;\nvarying vec3 vBld;\nvarying vec3 vBldN;\nvarying float vSeed;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec2 wg = vec2(abs(vBldN.x) > 0.5 ? vBld.z : vBld.x, vBld.y) / vec2(1.7, 2.3);
+        vec2 wf = fract(wg);
+        float win = step(0.2, wf.x) * step(wf.x, 0.8) * step(0.28, wf.y) * step(wf.y, 0.78) * (1.0 - step(0.5, abs(vBldN.y)));
+        float wh = fract(sin(dot(floor(wg) + vSeed, vec2(12.9898, 78.233))) * 43758.5453);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03, 0.04, 0.055), win);`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.12, win);')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        totalEmissiveRadiance += mix(vec3(1.0, 0.76, 0.42), vec3(0.6, 0.8, 1.0), step(0.82, wh)) * win * step(1.0 - 0.6 * uNight, wh) * 1.5;`);
+  };
+  return material;
+}
+
+function treeGeometry(kind) {
+  if (kind === 'palm') {
+    const trunk = new THREE.CylinderGeometry(0.22, 0.34, 9, 6).translate(0, 4.5, 0);
+    const crown = new THREE.IcosahedronGeometry(2.6, 0).scale(1.3, 0.45, 1.3).translate(0, 9.4, 0);
+    return { trunk, crown, color: 0x1f5a2a };
+  }
+  const trunk = new THREE.CylinderGeometry(0.3, 0.4, 2, 5).translate(0, 1, 0);
+  const crown = new THREE.ConeGeometry(2.7, 9, 6).translate(0, 6, 0);
+  return { trunk, crown, color: 0x123524 };
+}
+
+function instanced(geometry, material, matrices, colors) {
+  const mesh = new THREE.InstancedMesh(geometry, material, matrices.length);
+  matrices.forEach((m, i) => {
+    mesh.setMatrixAt(i, m);
+    if (colors) mesh.setColorAt(i, colors[i]);
+  });
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+/** Vancouver's north shore mountains, North Bay's station, lake and Northlander train. */
+function setPieces(hub, rnd) {
+  const group = new THREE.Group();
+  if (hub.id === 'vancouver') {
+    const rock = new THREE.MeshStandardMaterial({ color: 0x232b38, roughness: 1, flatShading: true });
+    const snow = new THREE.MeshStandardMaterial({ color: 0xdfe6f0, roughness: 0.9, flatShading: true });
+    for (let i = 0; i < 16; i += 1) {
+      const e = -90 + i * 17 + rnd() * 8;
+      const n = 150 + rnd() * 34 - Math.abs(i - 8) * 3;
+      const h = 34 + rnd() * 38;
+      const r = 22 + rnd() * 16;
+      const peak = new THREE.Mesh(new THREE.ConeGeometry(r, h, 7).translate(0, h / 2, 0), rock);
+      peak.applyMatrix4(placement(hub, e, n, -1, new THREE.Vector3(1, 1, 1), rnd() * 3));
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.34, h * 0.34, 7).translate(0, h * 0.835, 0), snow);
+      cap.applyMatrix4(placement(hub, e, n, -1, new THREE.Vector3(1, 1, 1), 0));
+      group.add(peak, cap);
+    }
+  }
+  if (hub.id === 'northbay') {
+    const steel = new THREE.MeshStandardMaterial({ color: 0xd8dde6, metalness: 0.7, roughness: 0.3 });
+    const band = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 0.25, 0.2) });
+    const concrete = new THREE.MeshStandardMaterial({ color: 0x343a44, roughness: 0.9 });
+    const station = new THREE.Group();
+    const platform = new THREE.Mesh(new THREE.BoxGeometry(7, 1, 64).translate(8, 0.5, 0), concrete);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(9, 0.5, 40).translate(8, 6.6, 0), concrete);
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 40).translate(3.8, 6.2, 0), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.3, 1.05, 0.7) }));
+    station.add(platform, roof, strip);
+    [-20, 0, 20].forEach((z, i) => {
+      station.add(new THREE.Mesh(new THREE.BoxGeometry(3.8, 4.2, 18.6).translate(0, 2.7, z), steel));
+      station.add(new THREE.Mesh(new THREE.BoxGeometry(3.86, 0.4, 18.7).translate(0, 1.7, z), band));
+      if (i === 0) station.add(new THREE.Mesh(new THREE.BoxGeometry(3.8, 3.2, 3).translate(0, 2.2, z - 10.6), steel));
+    });
+    station.applyMatrix4(placement(hub, 0, 2, 0, new THREE.Vector3(1, 1, 1), 0));
+    station.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    const lake = new THREE.Mesh(
+      new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2),
+      new THREE.MeshStandardMaterial({ color: 0x0a2236, roughness: 0.08, metalness: 0.6 }),
+    );
+    lake.applyMatrix4(placement(hub, -46, 12, 0.05, new THREE.Vector3(26, 1, 17), 0.4));
+    group.add(station, lake);
+  }
+  return group;
+}
+
+/**
+ * Build every hub's district.
+ * @param {THREE.Scene} scene
+ * @param {Array<{id:string, p:number[], radius:number}>} hubs
+ * @param {Array<{hub:string, at:number[]}>} landmarks
+ * @param {(lat:number, lon:number) => boolean} isLand
+ * @returns {{ colliders: Array<{origin:number[], radius:number, boxes:object[]}>, setNight: (n:number) => void }}
+ */
+export function buildDistricts(scene, hubs, landmarks, isLand) {
+  const night = { value: 0 };
+  const tex = roadTextures();
+  const roadMaterial = new THREE.MeshStandardMaterial({
+    map: tex.map, emissiveMap: tex.glow, emissive: 0xffffff, emissiveIntensity: 0, roughness: 0.82,
+    polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8,
+  });
+  const railMaterial = new THREE.MeshStandardMaterial({ color: 0x6b6259, roughness: 0.7, metalness: 0.4, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 });
+  const buildings = buildingMaterial(night);
+  const lampGlow = new THREE.MeshBasicMaterial({ color: 0x000000 });
+  const postMaterial = new THREE.MeshStandardMaterial({ color: 0x15181d, roughness: 0.6, metalness: 0.6 });
+  const unitBox = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+
+  const colliders = hubs.map((hub) => {
+    const style = STYLES[hub.id];
+    const rnd = mulberry32(style.seed);
+    const stops = landmarks.filter((l) => l.hub === hub.id);
+    const roads = stops.length > 1 ? planRoads(stops) : [];
+    const rail = hub.id === 'northbay' ? [subdivide([[0, -78], [0, -40], [0, 0], [-10, 30], [-29, 78]])] : [];
+    const samples = [...roads, ...rail].flat();
+    const onLand = (e, n) => { const q = vecToLatLon(offsetOnSphere(hub.p, e, n)); return isLand(q.lat, q.lon); };
+    const roadGap = (e, n) => samples.reduce((best, s) => Math.min(best, Math.hypot(s[0] - e, s[1] - n)), Infinity);
+    const beaconGap = (e, n) => stops.reduce((best, s) => Math.min(best, Math.hypot(s.at[0] - e, s.at[1] - n)), Infinity);
+
+    const group = new THREE.Group();
+    if (roads.length) group.add(new THREE.Mesh(ribbonGeometry(hub, roads, ROAD_WIDTH, ROAD_HEIGHT), roadMaterial));
+    if (rail.length) group.add(new THREE.Mesh(ribbonGeometry(hub, rail, 4.4, ROAD_HEIGHT + 0.02), railMaterial));
+
+    // Buildings on a jittered grid: tall and dense near each core, sparse elsewhere.
+    const boxes = [];
+    const matrices = [];
+    const colors = [];
+    for (let e = -hub.radius; e <= hub.radius; e += 21) {
+      for (let n = -hub.radius; n <= hub.radius; n += 21) {
+        const je = e + (rnd() - 0.5) * 9;
+        const jn = n + (rnd() - 0.5) * 9;
+        if (Math.hypot(je, jn) > hub.radius - 12) continue;
+        const core = style.cores.reduce((best, [ce, cn, r, h]) => {
+          const w = Math.max(0, 1 - Math.hypot(je - ce, jn - cn) / r);
+          return w > best.w ? { w, h } : best;
+        }, { w: 0, h: 10 });
+        if (rnd() > style.sprawl + core.w * 1.1) continue;
+        const w = 9 + rnd() * 8;
+        const d = 9 + rnd() * 8;
+        const h = 7 + rnd() ** 1.7 * core.h * (0.35 + core.w);
+        if (roadGap(je, jn) < ROAD_WIDTH / 2 + Math.max(w, d) / 2 + 3 || beaconGap(je, jn) < BEACON_CLEARANCE + 6 || !onLand(je, jn)) continue;
+        matrices.push(placement(hub, je, jn, -0.2, new THREE.Vector3(w, h, d)));
+        colors.push(new THREE.Color(style.palette[Math.floor(rnd() * style.palette.length)]));
+        boxes.push({ minE: je - w / 2, maxE: je + w / 2, minN: jn - d / 2, maxN: jn + d / 2, height: h });
+      }
+    }
+    if (matrices.length) group.add(instanced(unitBox, buildings, matrices, colors));
+
+    // Trees anywhere that is land, off the road and clear of buildings and beacons.
+    const tree = treeGeometry(style.tree);
+    const trunks = [];
+    for (let i = 0; i < style.trees * 4 && trunks.length < style.trees; i += 1) {
+      const a = rnd() * Math.PI * 2;
+      const r = Math.sqrt(rnd()) * (hub.radius + 30);
+      const e = Math.cos(a) * r;
+      const n = Math.sin(a) * r;
+      const clear = boxes.every((b) => e < b.minE - 3 || e > b.maxE + 3 || n < b.minN - 3 || n > b.maxN + 3);
+      if (!clear || roadGap(e, n) < ROAD_WIDTH / 2 + 3 || beaconGap(e, n) < BEACON_CLEARANCE || !onLand(e, n)) continue;
+      const s = 0.7 + rnd() * 0.9;
+      trunks.push(placement(hub, e, n, -0.1, new THREE.Vector3(s, s * (0.85 + rnd() * 0.4), s), rnd() * 6));
+    }
+    if (trunks.length) {
+      group.add(instanced(tree.trunk, new THREE.MeshStandardMaterial({ color: 0x3a2a1c, roughness: 1 }), trunks));
+      group.add(instanced(tree.crown, new THREE.MeshStandardMaterial({ color: tree.color, roughness: 1, flatShading: true }), trunks));
+    }
+
+    // Street lamps along the roads.
+    const posts = [];
+    const bulbs = [];
+    roads.forEach((line, r) => {
+      let travelled = LAMP_SPACING / 2;
+      for (let i = 1; i < line.length; i += 1) {
+        travelled += Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]);
+        if (travelled < LAMP_SPACING) continue;
+        travelled = 0;
+        const dx = line[i][0] - line[i - 1][0];
+        const dy = line[i][1] - line[i - 1][1];
+        const len = Math.hypot(dx, dy) || 1;
+        const side = (i + r) % 2 ? 1 : -1;
+        const e = line[i][0] + (-dy / len) * side * (ROAD_WIDTH / 2 + 1.2);
+        const n = line[i][1] + (dx / len) * side * (ROAD_WIDTH / 2 + 1.2);
+        if (beaconGap(e, n) < 14) continue;
+        posts.push(placement(hub, e, n, 0, new THREE.Vector3(0.22, 6.2, 0.22)));
+        bulbs.push(placement(hub, e, n, 6.2, new THREE.Vector3(0.9, 0.35, 0.9)));
+      }
+    });
+    if (posts.length) {
+      group.add(instanced(unitBox, postMaterial, posts));
+      const bulbMesh = instanced(unitBox, lampGlow, bulbs);
+      bulbMesh.castShadow = false;
+      group.add(bulbMesh);
+    }
+
+    group.add(setPieces(hub, rnd));
+    scene.add(group);
+    return { origin: hub.p, radius: hub.radius, boxes };
+  });
+
+  return {
+    colliders,
+    /** @param {number} n 0 = day, 1 = night */
+    setNight(n) {
+      night.value = n;
+      roadMaterial.emissiveIntensity = n * 0.7;
+      lampGlow.color.setRGB(2.6 * n + 0.05, 2.0 * n + 0.05, 1.2 * n + 0.04);
+    },
+  };
+}

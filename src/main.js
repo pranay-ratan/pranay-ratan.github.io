@@ -1,0 +1,314 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
+
+import { PROFILE, CATEGORIES, HUBS, LANDMARKS, SKILLS } from './data.js';
+import { PLANET_RADIUS, latLonToVec, vecToLatLon, headingVec, chartFrame, arcDistance } from './geo.js';
+import { createCarState, stepCar, resolveCollisions, nearestLandmark, autopilotDriveInput } from './physics.js';
+import { loadLandRings, buildEarthData } from './earth.js';
+import { createPlanet } from './planet.js';
+import { buildDistricts } from './districts.js';
+import { buildLandmarks } from './landmarks.js';
+import { createRoadster } from './car.js';
+import { createControls } from './controls.js';
+import { createHud, buildResume } from './hud.js';
+
+const CARD_RANGE = 30;
+const CARD_MAX_ALTITUDE = 8;
+const MAX_DT = 0.05;
+const HOVER_HEIGHT = 1;
+const ROAD_CLEARANCE = 0.04;
+const ALTITUDE_SCALE_UNIT = 260; // the car is drawn larger the higher it flies, so it never becomes a speck
+const INTRO = Object.freeze({ lat: 40, lon: -133, bearing: 50, altitude: 1150 });
+const TARGET_FRAME_MS = 1000 / 50;
+const RESTORE_FRAME_MS = 18.5; // just above a 60 Hz display's 16.7 ms, so quality can come back
+
+const $ = (id) => document.getElementById(id);
+const isTouch = window.matchMedia('(pointer: coarse)').matches;
+
+function webglAvailable() {
+  try {
+    const c = document.createElement('canvas');
+    return Boolean(window.WebGL2RenderingContext && c.getContext('webgl2'));
+  } catch {
+    return false;
+  }
+}
+
+function openResume() { document.body.classList.add('show-resume'); $('resume').scrollTop = 0; }
+function closeResume() { document.body.classList.remove('show-resume'); }
+
+function setupStaticUi() {
+  buildResume($('resume-body'), { landmarks: LANDMARKS, categories: CATEGORIES, profile: PROFILE, skills: SKILLS });
+  $('open-resume').addEventListener('click', openResume);
+  $('intro-resume').addEventListener('click', openResume);
+  $('close-resume').addEventListener('click', closeResume);
+  if (location.hash === '#resume') openResume();
+}
+
+/** Resolve hubs and landmarks to positions on the planet. */
+function placeWorld() {
+  const hubs = HUBS.map((hub) => ({
+    ...hub,
+    p: latLonToVec(hub.lat, hub.lon),
+    stops: LANDMARKS.filter((lm) => lm.hub === hub.id).length,
+  }));
+  const landmarks = LANDMARKS.map((lm) => {
+    const hub = hubs.find((h) => h.id === lm.hub);
+    return { ...lm, p: chartFrame(hub.p, lm.at[0], lm.at[1]).position };
+  });
+  return { hubs, landmarks };
+}
+
+function createRenderer() {
+  const renderer = new THREE.WebGLRenderer({ antialias: !isTouch, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, isTouch ? 1.5 : 1.75));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.shadowMap.enabled = !isTouch;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  $('stage').append(renderer.domElement);
+  return renderer;
+}
+
+/** Lowers the render resolution if the device cannot hold a smooth frame rate, and restores it if it can. */
+function createResolutionGovernor(renderer, composer) {
+  const max = renderer.getPixelRatio();
+  let ratio = max;
+  let total = 0;
+  let frames = 0;
+  return (dtMs) => {
+    total += Math.min(dtMs, 100); // ignore one-off stalls (shader compile, returning to a background tab)
+    frames += 1;
+    if (frames < 90) return;
+    const average = total / frames;
+    total = 0;
+    frames = 0;
+    const next = average > TARGET_FRAME_MS * 1.25 ? Math.max(0.6, ratio - 0.2) : average < RESTORE_FRAME_MS ? Math.min(max, ratio + 0.1) : ratio;
+    if (next === ratio) return;
+    ratio = next;
+    renderer.setPixelRatio(ratio);
+    composer.setPixelRatio(ratio);
+  };
+}
+
+async function startGame() {
+  if (!webglAvailable()) {
+    document.body.classList.add('no-webgl');
+    openResume();
+    return;
+  }
+  const { hubs, landmarks } = placeWorld();
+  const renderer = createRenderer();
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x000000);
+  const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.5, 40000);
+  const labels = new CSS2DRenderer();
+  labels.setSize(window.innerWidth, window.innerHeight);
+  labels.domElement.className = 'labels';
+  $('stage').append(labels.domElement);
+
+  const composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+  composer.addPass(new UnrealBloomPass(new THREE.Vector2(window.innerWidth / 2, window.innerHeight / 2), 0.42, 0.55, 0.95));
+  composer.addPass(new OutputPass());
+  const govern = createResolutionGovernor(renderer, composer);
+
+  const rings = await loadLandRings();
+  const earth = buildEarthData(rings, { width: isTouch ? 1024 : 2048 });
+  // Without coastline data the planet is all ocean; still let the hubs stand as built-up islands.
+  const isLand = rings.length ? earth.isLand : () => true;
+
+  const planet = createPlanet(scene, renderer, { landTexture: earth.texture, hubs, lowDetail: isTouch });
+  const districts = buildDistricts(scene, hubs, landmarks, isLand);
+  const beacons = buildLandmarks(scene, landmarks, hubs, CATEGORIES);
+  const roadster = createRoadster();
+  scene.add(roadster.root);
+
+  const introP = latLonToVec(INTRO.lat, INTRO.lon);
+  let car = { ...createCarState(introP, headingVec(introP, INTRO.bearing)), alt: INTRO.altitude, flying: true };
+  let mode = 'intro';
+  let autopilotTarget = null;
+  let menuOpen = false;
+
+  const toggleMenu = (open = !menuOpen) => {
+    menuOpen = open;
+    document.body.classList.toggle('show-menu', open);
+  };
+
+  const hud = createHud({
+    landmarks, hubs, categories: CATEGORIES, miniRings: earth.miniRings,
+    onNavigate: (id) => {
+      if (mode !== 'drive') beginDrive();
+      autopilotTarget = id;
+      toggleMenu(false);
+    },
+  });
+
+  const controls = createControls(
+    { joystick: $('joystick'), knob: $('knob'), fly: $('btn-fly'), up: $('btn-up'), down: $('btn-down'), boost: $('btn-boost') },
+    {
+      isPaused: () => document.body.classList.contains('show-resume') || menuOpen,
+      onAction(code) {
+        if (code === 'Escape') { closeResume(); toggleMenu(false); autopilotTarget = null; }
+        if (mode === 'intro' && code === 'Enter' && !document.body.classList.contains('show-resume')) beginDrive();
+        if (mode !== 'drive') return;
+        if (code === 'KeyM') toggleMenu();
+        if (code === 'KeyR') openResume();
+      },
+    },
+  );
+
+  function beginDrive() {
+    mode = 'drive';
+    autopilotTarget = 'about'; // the intro ends with a descent from orbit to the start beacon
+    document.body.classList.add('is-driving');
+    controls.setEnabled(true);
+  }
+  $('start').addEventListener('click', beginDrive);
+  $('open-menu').addEventListener('click', () => toggleMenu());
+  $('close-menu').addEventListener('click', () => toggleMenu(false));
+
+  function autopilotDrive(state) {
+    const target = landmarks.find((l) => l.id === autopilotTarget);
+    const ap = autopilotDriveInput(state, target.p);
+    if (ap.arrived) autopilotTarget = null;
+    return ap.input;
+  }
+
+  const up = new THREE.Vector3();
+  const fwd = new THREE.Vector3();
+  const left = new THREE.Vector3();
+  const carPos = new THREE.Vector3();
+  const camFwd = new THREE.Vector3(...car.f);
+  const camPos = new THREE.Vector3();
+  const lookAt = new THREE.Vector3();
+  const basis = new THREE.Matrix4();
+  const clock = new THREE.Clock();
+  let firstFrame = true;
+  let nightLevel = 0;
+
+  function updateCamera(dt, time, scale) {
+    let desired;
+    if (mode === 'intro') {
+      const a = time * 0.1 + 2.4;
+      desired = carPos.clone().addScaledVector(left, Math.cos(a) * 10.5 * scale).addScaledVector(fwd, Math.sin(a) * 10.5 * scale).addScaledVector(up, 8.5 * scale);
+      lookAt.copy(carPos).addScaledVector(up, 0.4 * scale);
+    } else {
+      // Smooth only the camera's heading, so it stays locked behind the car at any speed.
+      camFwd.lerp(fwd, 1 - Math.exp(-dt * 4));
+      camFwd.addScaledVector(up, -camFwd.dot(up)).normalize();
+      const back = 9.5 * scale + Math.min(8, Math.abs(car.speed) * 0.03);
+      desired = carPos.clone().addScaledVector(camFwd, -back).addScaledVector(up, 3.4 * scale + car.alt * 0.035);
+      lookAt.copy(carPos).addScaledVector(fwd, 6 * scale).addScaledVector(up, 1.2 * scale - car.alt * 0.06);
+    }
+    if (firstFrame) camPos.copy(desired);
+    camPos.lerp(desired, 1 - Math.exp(-dt * (mode === 'intro' ? 2 : 12)));
+    if (camPos.length() < PLANET_RADIUS + 1) camPos.setLength(PLANET_RADIUS + 1);
+    camera.position.copy(camPos);
+    camera.up.copy(up);
+    camera.lookAt(lookAt);
+    camera.near = 0.4 * scale;
+    const fov = 60 + Math.min(14, (Math.abs(car.speed) / (1 + car.alt / 60)) * 0.16);
+    camera.fov += (fov - camera.fov) * 0.1;
+    camera.updateProjectionMatrix();
+  }
+
+  function frame() {
+    const rawDt = clock.getDelta();
+    const dt = Math.min(rawDt, MAX_DT);
+    const time = clock.elapsedTime;
+    govern(rawDt * 1000);
+
+    const { lat, lon } = vecToLatLon(car.p);
+    const overLand = isLand(lat, lon);
+    if (autopilotTarget && controls.isManual()) autopilotTarget = null;
+    const manual = controls.read();
+    const idle = { throttle: 0, steer: 0, boost: false, up: false, down: false, flyToggle: false };
+    const input = mode !== 'drive' ? idle : autopilotTarget ? autopilotDrive(car) : manual;
+    if (mode === 'drive') {
+      const stepped = stepCar(car, input, dt, { floor: overLand ? 0 : HOVER_HEIGHT });
+      const district = districts.colliders.find((c) => arcDistance(stepped.p, c.origin) < c.radius) ?? null;
+      car = resolveCollisions(stepped, district);
+    }
+    const hovering = !overLand && !car.flying && car.alt <= HOVER_HEIGHT + 0.3;
+    const active = mode === 'drive' && car.alt < CARD_MAX_ALTITUDE ? nearestLandmark(car.p, landmarks, CARD_RANGE) : null;
+    hud.showCard(active);
+
+    const scale = 1 + Math.min(car.alt, 1400) / ALTITUDE_SCALE_UNIT;
+    up.set(...car.p);
+    fwd.set(...car.f);
+    left.crossVectors(up, fwd);
+    carPos.copy(up).multiplyScalar(PLANET_RADIUS + car.alt + ROAD_CLEARANCE);
+    basis.makeBasis(left, up, fwd);
+    roadster.root.quaternion.setFromRotationMatrix(basis);
+    roadster.root.position.copy(carPos);
+    roadster.root.scale.setScalar(scale);
+
+    updateCamera(dt, time, scale);
+    const cameraAltitude = camera.position.length() - PLANET_RADIUS;
+    const lighting = planet.update({
+      carPos, carUp: up, carFwd: fwd, camera, cameraAltitude, time, dt,
+      headlight: nightLevel * (car.alt < 30 ? 1 - Math.min(1, car.alt / 30) : 0),
+    });
+    nightLevel = lighting.night;
+    districts.setNight(lighting.night);
+    renderer.toneMappingExposure = 1 + lighting.night * 0.45;
+    roadster.update({
+      speed: car.speed, steer: input.steer, flying: car.flying || hovering || mode === 'intro',
+      boost: input.boost && input.throttle > 0, braking: input.throttle < 0 && car.speed > 1, night: lighting.night, dt,
+    });
+    beacons.update(time, car.p, camera.position, active?.id ?? null);
+    hud.update(car, { activeId: active?.id ?? null, autopilotTarget, hovering, overLand });
+
+    composer.render();
+    labels.render(scene, camera);
+    if (firstFrame) {
+      firstFrame = false;
+      document.body.classList.add('is-ready');
+    }
+  }
+
+  window.addEventListener('resize', () => {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderer.setSize(w, h);
+    composer.setSize(w, h);
+    labels.setSize(w, h);
+  });
+
+  if (new URLSearchParams(location.search).has('debug')) {
+    // Developer hook for inspecting and positioning the car from the console.
+    window.portfolioDebug = {
+      get car() { return car; },
+      teleport(latDeg, lonDeg, alt = 0, bearing = 0) {
+        const p = latLonToVec(latDeg, lonDeg);
+        car = { ...createCarState(p, headingVec(p, bearing)), alt, flying: alt > 0 };
+        mode = 'drive';
+        autopilotTarget = null;
+        firstFrame = true; // snap the camera instead of flying it across the planet
+        camFwd.set(...car.f);
+        document.body.classList.add('is-driving');
+        controls.setEnabled(true);
+      },
+      goto(id) { mode = 'drive'; document.body.classList.add('is-driving'); controls.setEnabled(true); autopilotTarget = id; },
+    };
+  }
+
+  renderer.setAnimationLoop(frame);
+  // Safety net: never leave the loading screen up if the first frame is delayed (e.g. a background tab).
+  setTimeout(() => document.body.classList.add('is-ready'), 1500);
+}
+
+setupStaticUi();
+startGame().catch((error) => {
+  // If anything in the 3D scene fails, the visitor still gets the full resume.
+  console.error('3D scene failed to start; showing resume instead.', error);
+  document.body.classList.add('no-webgl');
+  openResume();
+});

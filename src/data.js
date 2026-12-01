@@ -8,6 +8,7 @@ export const PROFILE = Object.freeze({
   name: 'Pranay Ratan',
   tagline: 'Data Science @ SFU · BI & ML · building data products and automation',
   location: 'Vancouver, BC',
+  photo: 'photos/pranay.jpg',
   links: Object.freeze([
     { label: 'GitHub', url: 'https://github.com/pranay-ratan' },
     { label: 'LinkedIn', url: 'https://www.linkedin.com/in/pranay-ratan/' },
@@ -22,6 +23,7 @@ export const CATEGORIES = Object.freeze({
   community: { label: 'Community', plural: 'Community & Leadership', color: '#ff9a3b' },
   project: { label: 'Project', plural: 'Projects', color: '#3bc9ff' },
   hackathon: { label: 'Hackathon', plural: 'Hackathons', color: '#b46bff' },
+  certification: { label: 'Certifications', plural: 'Certifications', color: '#5eead4' },
   skills: { label: 'Toolbox', plural: 'Technical Skills', color: '#ffd23b' },
   contact: { label: 'Contact', plural: 'Contact', color: '#3bff9d' },
 });
@@ -80,7 +82,15 @@ export const SKILLS = Object.freeze([
   { label: 'Analytics & BI', items: ['Power BI (DAX, M)', 'Tableau', 'Excel', 'pandas', 'scikit-learn', 'XGBoost', 'Statistical modeling', 'Data validation'] },
   { label: 'AI & LLM', items: ['Claude API', 'Claude Code', 'AWS Bedrock', 'LangChain/LangGraph', 'RAG', 'Vector Search', 'Copilot Studio', 'MCP'] },
   { label: 'Cloud & Automation', items: ['AWS (Lambda, API Gateway, DynamoDB)', 'Azure', 'GCP', 'Git', 'CI/CD', 'IaC', 'Power Automate'] },
-  { label: 'Certifications', items: ['Fabric Data Engineer Associate (DP-700)', 'Oracle Cloud Data Science', 'Databricks GenAI', 'Google Cloud GenAI'] },
+]);
+
+export const CERTIFICATIONS = Object.freeze([
+  { name: 'Microsoft Certified: Fabric Data Engineer Associate (DP-700)', issuer: 'Microsoft', date: 'Sep 2026' },
+  { name: 'OCI 2025 Certified Data Science Professional', issuer: 'Oracle', date: 'Oct 2025' },
+  { name: 'Academy Accreditation: Generative AI Fundamentals', issuer: 'Databricks', date: 'Nov 2025' },
+  { name: 'Generative AI', issuer: 'Google Cloud', date: '' },
+  { name: 'Getting Started with AI on Jetson Nano', issuer: 'NVIDIA', date: 'Feb 2026' },
+  { name: 'Introduction to Agent Skills', issuer: 'Anthropic', date: 'Mar 2026' },
 ]);
 
 const GH = 'https://github.com/pranay-ratan';
@@ -228,6 +238,20 @@ export const LANDMARKS = Object.freeze([
     bullets: SKILLS.map((group) => `${group.label}: ${group.items.join(', ')}`),
     tags: [],
     links: [],
+  },
+  {
+    id: 'certifications',
+    hub: 'vancouver',
+    at: [-46, 22],
+    category: 'certification',
+    title: 'Certifications',
+    org: 'Microsoft · Oracle · Databricks · Google Cloud · NVIDIA · Anthropic',
+    date: '2025 – 2026',
+    where: 'Earned alongside school and work',
+    body: 'I back up what I build with certifications across data engineering, data science and generative AI.',
+    bullets: CERTIFICATIONS.map((c) => [c.name, c.issuer, c.date].filter(Boolean).join(' · ')),
+    tags: ['Data Engineering', 'Data Science', 'Generative AI'],
+    links: [{ label: 'View on LinkedIn', url: 'https://www.linkedin.com/in/pranay-ratan/details/certifications/' }],
   },
   {
     id: 'airbnb',

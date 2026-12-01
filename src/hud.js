@@ -3,7 +3,7 @@ import { vec, vecToLatLon, arcDistance, KM_PER_UNIT } from './geo.js';
 
 const SPEED_TO_KMH = 3.2;
 const ORBIT_ALTITUDE = 420;
-const RESUME_ORDER = Object.freeze(['experience', 'community', 'education', 'project', 'hackathon']);
+const RESUME_ORDER = Object.freeze(['experience', 'community', 'education', 'certification', 'project', 'hackathon']);
 
 /** Create an element with class and text, safely (no innerHTML with data). */
 function el(tag, className, text) {
@@ -72,6 +72,12 @@ function fillCard(card, lm, category) {
 /** Fill the plain resume view. Runs even without WebGL, so it never depends on the 3D scene. */
 export function buildResume(root, { landmarks, categories, profile, skills }) {
   const header = el('header', 'resume-head');
+  if (profile.photo) {
+    const avatar = el('img', 'resume-avatar');
+    avatar.src = profile.photo;
+    avatar.alt = profile.name;
+    header.append(avatar);
+  }
   header.append(el('h1', null, profile.name), el('p', 'resume-tag', profile.tagline), el('p', 'resume-loc', profile.location), linkList(profile.links));
   const about = landmarks.find((l) => l.category === 'about');
   if (about) header.append(el('p', 'resume-about', about.body));

@@ -188,7 +188,7 @@ kbd { font-family: var(--mono); font-size: 0.72em; padding: 2px 6px; border: 1px
 
 /* ---------- Photos ---------- */
 .photo { margin: 0; flex: 0 0 auto; }
-.photo img { display: block; width: 100%; border-radius: 10px; background: #10141c; object-fit: cover; }
+.photo img { display: block; width: 100%; border-radius: 10px; background: #10141c; object-fit: cover; object-position: center 28%; }
 .photo figcaption { margin-top: 6px; font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.04em; color: var(--muted); }
 .card-photos { margin: 14px 0 4px; }
 .card-photos .photo img { max-height: 230px; }
@@ -201,3 +201,14 @@ kbd { font-family: var(--mono); font-size: 0.72em; padding: 2px 6px; border: 1px
 .resume-about { max-width: 620px; margin: 22px 0 0; line-height: 1.65; color: #d4dae4; font-size: 16px; }
 .intro-story { font-family: var(--mono); font-size: 12px; letter-spacing: 0.08em; color: #9fb0c6; margin: -12px 0 22px; }
 @media (max-width: 720px) { .card-photos .photo img { max-height: 150px; } .card-photos.is-multi .photo img { height: 130px; } }
+
+/* ---------- Driver ---------- */
+.driver { display: flex; align-items: center; gap: 14px; margin: 0 0 22px; }
+.driver img { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; border: 2px solid rgba(255,255,255,0.85); box-shadow: 0 0 0 4px rgba(255,42,58,0.35), 0 10px 30px rgba(0,0,0,0.5); }
+.driver-text { display: flex; flex-direction: column; gap: 3px; font-size: 17px; }
+.driver-role, .brand-role { font-family: var(--mono); font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--red); }
+.brand-avatar { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; border: 1.5px solid rgba(255,255,255,0.8); }
+.brand-text { display: flex; flex-direction: column; line-height: 1.15; }
+.brand-role { font-size: 8.5px; }
+.resume-avatar { width: 96px; height: 96px; border-radius: 50%; object-fit: cover; border: 2px solid rgba(255,255,255,0.8); margin-bottom: 22px; }
+@media (max-width: 720px) { .brand-text { display: none; } .brand-name { display: inline; } }

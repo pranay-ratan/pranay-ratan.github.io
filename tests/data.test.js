@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { PROFILE, CATEGORIES, HUBS, LANDMARKS, SKILLS } from '../src/data.js';
+import { PROFILE, CATEGORIES, HUBS, LANDMARKS, SKILLS, CERTIFICATIONS } from '../src/data.js';
 
 const MIN_BEACON_SPACING = 40;
 const hubById = new Map(HUBS.map((h) => [h.id, h]));
@@ -78,4 +78,18 @@ test('the North Bay co-op does not name the rail programme', () => {
 test('the AWS agent project sits in Montréal and Saykind sits at Seattle', () => {
   assert.equal(LANDMARKS.find((l) => l.id === 'agent-observability').hub, 'montreal');
   assert.match(LANDMARKS.find((l) => l.id === 'saykind').where, /Seattle/);
+});
+
+test('certifications have their own stop listing every certification', () => {
+  const stop = LANDMARKS.find((l) => l.id === 'certifications');
+  assert.ok(stop, 'missing certifications stop');
+  assert.equal(stop.bullets.length, CERTIFICATIONS.length);
+  for (const cert of CERTIFICATIONS) {
+    assert.ok(cert.name.length > 0 && cert.issuer.length > 0);
+    assert.ok(stop.bullets.some((b) => b.includes(cert.name)));
+  }
+});
+
+test('the driver photo used on the start screen exists', () => {
+  assert.ok(existsSync(fileURLToPath(new URL(`../${PROFILE.photo}`, import.meta.url))));
 });

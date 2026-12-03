@@ -84,28 +84,28 @@ test('a small dead zone ignores hand tremor around neutral', () => {
   assert.equal(tiltToInput({ roll: 0, pitch: 45 + TILT.climbDeadDeg, planar: 0.7 }, DEFAULT_BASELINE).climb, 0);
 });
 
-test('tilting the top edge away climbs, toward descends, and saturates', () => {
+test('tilting the top edge toward you climbs, away descends, and saturates', () => {
   // Leaning the screen further back (flatter) moves its top edge away from the driver.
   const away = tiltInput(landA(0, -25), LAND_A, baselineA);
   const toward = tiltInput(landA(0, -65), LAND_A, baselineA);
-  assert.ok(away.climb > 0 && away.climb <= 1);
-  assert.ok(toward.climb < 0 && toward.climb >= -1);
+  assert.ok(away.climb < 0 && away.climb >= -1);
+  assert.ok(toward.climb > 0 && toward.climb <= 1);
   assert.equal(away.steer, 0);
-  assert.equal(tiltToInput({ roll: 0, pitch: 45 + TILT.climbFullDeg + 10, planar: 0.5 }, DEFAULT_BASELINE).climb, 1);
-  assert.equal(tiltToInput({ roll: 0, pitch: 45 - TILT.climbFullDeg - 10, planar: 0.9 }, DEFAULT_BASELINE).climb, -1);
+  assert.equal(tiltToInput({ roll: 0, pitch: 45 + TILT.climbFullDeg + 10, planar: 0.5 }, DEFAULT_BASELINE).climb, -1);
+  assert.equal(tiltToInput({ roll: 0, pitch: 45 - TILT.climbFullDeg - 10, planar: 0.9 }, DEFAULT_BASELINE).climb, 1);
 });
 
 test('recalibrating makes the current pose the new neutral', () => {
   const held = landA(-10, -30);
   assert.ok(tiltInput(held, LAND_A, baselineA).steer > 0);
-  assert.ok(tiltInput(held, LAND_A, baselineA).climb > 0);
+  assert.ok(tiltInput(held, LAND_A, baselineA).climb < 0);
   const recentred = calibrate(readPose(held, LAND_A));
   const out = tiltInput(held, LAND_A, recentred);
   assert.equal(out.steer, 0);
   assert.equal(out.climb, 0);
   // Returning to the old neutral now reads as a right turn and a descent.
   const back = tiltInput(landA(), LAND_A, recentred);
-  assert.ok(back.steer < 0 && back.climb < 0);
+  assert.ok(back.steer < 0 && back.climb > 0);
 });
 
 test('calibrate limits the roll offset and falls back to a default pose', () => {

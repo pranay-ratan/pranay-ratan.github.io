@@ -103,7 +103,8 @@ export function tiltToInput(pose, baseline) {
   const lean = pose.pitch - neutral.pitch;
   return {
     steer: shape(wheel, TILT.steerDeadDeg, TILT.steerFullDeg, TILT.steerCurve),
-    climb: shape(lean, TILT.climbDeadDeg, TILT.climbFullDeg, TILT.climbCurve),
+    // Flight-stick sense: pull the top edge toward you to climb, push it away to descend.
+    climb: 0 - shape(lean, TILT.climbDeadDeg, TILT.climbFullDeg, TILT.climbCurve),
     wheel: clamp(wheel, -TILT.maxWheelDeg, TILT.maxWheelDeg),
     lean,
   };

@@ -29,7 +29,7 @@ kbd { font-family: var(--mono); font-size: 10px; font-weight: 500; letter-spacin
 
 /* Small tracked uppercase labels, shared by every readout. */
 .intro-kicker, .intro-top-label, .intro-links a, .intro-story-label, .driver-role, .brand-role, .keys dd, .dash-label, .dash-speed small,
-.card-kicker, .beacon-kicker, .hub-stops, .hub-distance, .menu-kicker, .dest-cat, .dest-hub-region, .nav-status, #where,
+.card-kicker, .beacon-kicker, .hub-stops, .hub-distance, .menu-kicker, .dest-cat, .dest-hub-region, .nav-status, #where, .tilt-angle, .pedal-sub, .toast, .pair-label, .pair-status, .rc-status, .rc-code,
 .resume-loc, .role-tabs-label, .loader {
   font-family: var(--sans); font-weight: 600; font-size: 10.5px; line-height: 1.3; letter-spacing: 0.22em; text-transform: uppercase;
 }
@@ -38,7 +38,7 @@ kbd { font-family: var(--mono); font-size: 10px; font-weight: 500; letter-spacin
  * Chamfered corners. clip-path cuts the corner (and the border with it), so each cut edge is redrawn
  * as a 1px diagonal gradient band. Set --cut and --edge per component and layer the corners it needs.
  */
-.btn, .card, .dash, .beacon-label, .hub-label, .touch-btns button, .role-tab, .resume-link, .mark {
+.btn, .card, .dash, .beacon-label, .hub-label, .touch-btns button, .role-tab, .resume-link, .mark, .pedal, .tilt-hint, .pair-panel, .rc-btn, .rc-start-panel {
   --cut: 10px;
   --edge: var(--line-strong);
   --band: calc(var(--cut) * 0.7071 + 1px);
@@ -94,9 +94,12 @@ kbd { font-family: var(--mono); font-size: 10px; font-weight: 500; letter-spacin
 .intro-story-label { flex: 0 0 auto; color: var(--muted); }
 .intro-actions { display: flex; flex-wrap: wrap; gap: 12px; }
 .intro-actions .btn { min-height: 52px; padding-inline: 28px; }
+[hidden] { display: none !important; }
+.btn-tilt { --edge: rgba(255, 178, 74, 0.6); gap: 12px; }
+.btn-tag { padding: 3px 7px 2px; border: 1px solid currentColor; color: var(--amber); font-size: 9px; letter-spacing: 0.18em; }
 
 /* Controls, laid out like a spec strip along the bottom edge. */
-.keys { display: grid; grid-template-columns: repeat(6, 1fr); margin: 0; padding: 0 var(--gutter); border-top: 1px solid var(--line); background: rgba(5, 6, 8, 0.55); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.keys { display: grid; grid-template-columns: repeat(7, 1fr); margin: 0; padding: 0 var(--gutter); border-top: 1px solid var(--line); background: rgba(5, 6, 8, 0.55); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
 .keys div { display: flex; flex-direction: column; gap: 7px; padding: 16px 20px 18px; border-left: 1px solid var(--line); }
 .keys div:first-child { border-left: 0; padding-left: 0; }
 .keys dt { font-family: var(--display); font-size: 13px; letter-spacing: 0.1em; color: var(--ink); white-space: nowrap; }
@@ -229,6 +232,82 @@ kbd { font-family: var(--mono); font-size: 10px; font-weight: 500; letter-spacin
   .is-flying .fly-only { visibility: visible; }
   .intro-actions .btn { min-height: 54px; }
 }
+
+/* ---------- Steering yoke and pedals: shared by tilt mode, the paired-phone mirror and the phone controller ---------- */
+.svg-defs { position: absolute; }
+.pedal { --cut: 14px; --tone: var(--ink); display: flex; width: 100%; height: 88px; flex-direction: column; align-items: flex-start; justify-content: flex-end; gap: 5px; padding: 0 12px 12px; border: 1px solid var(--edge); border-radius: 0; background: var(--edge-tl), var(--edge-br), linear-gradient(var(--tone), var(--tone)) 0 0 / 100% 3px no-repeat, repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.07) 0 1px, transparent 1px 9px), rgba(8, 9, 12, 0.72); clip-path: var(--clip-tl-br); touch-action: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+.pedal-gas { --tone: var(--red); align-items: flex-end; }
+.pedal-brake { --tone: var(--amber); }
+.pedal-name { font-family: var(--display); font-size: 15px; line-height: 1; letter-spacing: 0.1em; text-transform: uppercase; }
+.pedal-sub { color: var(--muted); font-size: 8.5px; letter-spacing: 0.16em; }
+.pedal.is-held { --edge: var(--tone); background: var(--edge-tl), var(--edge-br), linear-gradient(var(--tone), var(--tone)) 0 0 / 100% 100% no-repeat; color: #08090c; }
+.pedal.is-held .pedal-sub { color: inherit; }
+/* The yoke turns with the measured wheel angle (--wheel, positive = left); the horizon in its hub stays level. */
+.tilt-yoke, .remote-wheel, .rc-wheel { --wheel: 0deg; --lean: 0px; --yoke: min(250px, 100%); --ball: 24px; flex-direction: column; align-items: center; gap: 8px; }
+.yoke-stage { position: relative; width: var(--yoke); aspect-ratio: 250 / 120; }
+.yoke { display: block; width: 100%; height: 100%; overflow: visible; transform-origin: 50% 83.33%; transform: rotate(calc(var(--wheel) * -1)); filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.55)); }
+.yoke-part { fill: rgba(10, 11, 14, 0.7); stroke: rgba(255, 255, 255, 0.82); stroke-width: 1.5; stroke-linejoin: miter; vector-effect: non-scaling-stroke; }
+.yoke-grip { fill: none; stroke: rgba(255, 255, 255, 0.28); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.yoke-mark { fill: none; stroke: var(--red); stroke-width: 3; vector-effect: non-scaling-stroke; }
+.yoke-thumb { fill: none; stroke: var(--amber); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.attitude { position: absolute; left: 50%; top: 83.33%; width: var(--ball); aspect-ratio: 1; transform: translate(-50%, -50%); border-radius: 50%; overflow: hidden; background: #0b0c10; outline: 1px solid rgba(255, 255, 255, 0.82); }
+.attitude-ball { position: absolute; inset: -60%; background: linear-gradient(180deg, rgba(255, 255, 255, 0.2) 0 calc(50% - 0.5px), var(--ink) calc(50% - 0.5px) calc(50% + 0.5px), rgba(255, 178, 74, 0.5) calc(50% + 0.5px)); transform: rotate(var(--wheel)) translateY(var(--lean)); }
+.attitude-reticle { position: absolute; left: 22%; right: 22%; top: 50%; height: 2px; margin-top: -1px; background: linear-gradient(90deg, var(--red) 0 32%, transparent 32% 68%, var(--red) 68%); }
+.tilt-angle { min-width: 64px; padding: 3px 8px; background: rgba(8, 9, 12, 0.7); color: var(--soft); font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.14em; text-align: center; font-variant-numeric: tabular-nums; }
+
+/* ---------- Tilt to drive (experimental): the phone is the steering wheel ---------- */
+.tilt-only { display: none; }
+@media (pointer: coarse) {
+  /* One grid: small buttons over a pedal on each side, the yoke between them. */
+  .is-driving.is-tilt .touch { display: grid; grid-template-columns: repeat(2, 60px) minmax(0, 1fr) repeat(2, 60px); grid-template-areas: 'recenter boost yoke exit fly' 'brake brake yoke gas gas'; gap: 8px; align-items: end; padding-inline: 14px; }
+  .is-tilt .touch-btns { display: contents; }
+  .is-tilt .joystick, .is-tilt .fly-only { display: none; }
+  .is-tilt .tilt-only { display: flex; pointer-events: auto; }
+  .is-tilt #btn-fly { grid-area: fly; }
+  .is-tilt #btn-boost { grid-area: boost; }
+  #tilt-gas { grid-area: gas; }
+  #tilt-brake { grid-area: brake; }
+  #tilt-recenter { grid-area: recenter; font-size: 8.5px; letter-spacing: 0.08em; }
+  #tilt-exit { grid-area: exit; }
+  .touch-btns .tilt-only { align-items: center; justify-content: center; text-align: center; line-height: 1.25; }
+  .is-tilt .touch-btns button { height: 52px; }
+
+  .touch-btns button.is-held { --edge: var(--ink); background: var(--ink); color: #08090c; }
+
+  .tilt-yoke { grid-area: yoke; justify-self: stretch; pointer-events: none !important; }
+}
+/* Landscape phone: the yoke frames the car, its bar resting on the instrument cluster. */
+@media (pointer: coarse) and (max-height: 500px) and (min-width: 721px) {
+  .tilt-yoke { --ball: 30px; margin-bottom: 54px; }
+  .tilt-angle { display: none; }
+  .pedal { height: 76px; }
+  .is-tilt .touch-btns button { height: 50px; }
+  .is-tilt .card { max-height: calc(100vh - 238px); }
+  .is-tilt .locator { display: none; }
+}
+@media (pointer: coarse) and (max-width: 720px) {
+  .is-driving.is-tilt .touch { grid-template-columns: repeat(2, 54px) minmax(0, 1fr) repeat(2, 54px); gap: 6px; padding-inline: 10px; }
+  .is-tilt .touch-btns button { width: 54px; }
+  .pedal { height: 96px; }
+}
+
+.tilt-hint { --cut: 16px; position: fixed; z-index: 8; left: 50%; top: 46%; width: min(360px, calc(100vw - 32px)); display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 20px 22px 20px; border: 1px solid var(--edge); background: var(--edge-tl), var(--edge-br), linear-gradient(var(--red), var(--red)) 50% 0 / 72px 2px no-repeat, rgba(8, 9, 12, 0.9); clip-path: var(--clip-tl-br); text-align: center; pointer-events: none; opacity: 0; visibility: hidden; transform: translate(-50%, calc(-50% + 14px)); transition: opacity 0.4s var(--ease), transform 0.4s var(--ease), visibility 0.4s; }
+.tilt-hint.is-on { opacity: 1; visibility: visible; transform: translate(-50%, -50%); }
+.tilt-hint-phone { width: 84px; fill: rgba(255, 255, 255, 0.05); stroke: var(--ink); stroke-width: 2; animation: wheel-rock 2.4s infinite ease-in-out; }
+.tilt-hint-phone path { stroke: var(--red); }
+.tilt-hint-title { margin: 4px 0 0; font-family: var(--display); font-size: 13px; line-height: 1.5; letter-spacing: 0.08em; text-transform: uppercase; text-wrap: balance; }
+.tilt-hint-text { margin: 0; color: var(--soft); font-size: 13.5px; line-height: 1.45; text-wrap: pretty; }
+@keyframes wheel-rock { 0%, 100% { transform: rotate(-16deg); } 50% { transform: rotate(16deg); } }
+@media (max-height: 500px) {
+  .tilt-hint { top: 44%; flex-direction: row; flex-wrap: wrap; justify-content: center; width: min(430px, calc(100vw - 32px)); padding: 14px 18px; gap: 6px 14px; }
+  .tilt-hint-phone { width: 56px; }
+  .tilt-hint-title { margin: 0; flex: 1; text-align: left; }
+  .tilt-hint-text { flex-basis: 100%; font-size: 12.5px; }
+}
+
+.toast { position: fixed; z-index: 9; left: 50%; top: calc(70px + env(safe-area-inset-top)); max-width: calc(100vw - 32px); padding: 9px 14px; border: 1px solid rgba(255, 178, 74, 0.45); border-left-width: 2px; background: rgba(20, 14, 5, 0.94); color: var(--amber); font-size: 10px; letter-spacing: 0.12em; text-align: center; text-wrap: balance; pointer-events: none; opacity: 0; visibility: hidden; transform: translate(-50%, -8px); transition: opacity 0.3s var(--ease), transform 0.3s var(--ease), visibility 0.3s; }
+.toast.is-on { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
+.is-boarding .toast, .is-boarding .tilt-hint { top: auto; bottom: calc(24px + env(safe-area-inset-bottom)); }
 @media (pointer: coarse) and (max-height: 500px) and (min-width: 721px) {
   .card { top: 62px; max-height: calc(100vh - 226px); transform: translate(-30px, 0); }
   .card.is-open { transform: none; }
@@ -322,6 +401,7 @@ body.is-cut::after { opacity: 1; transition: none; }
 }
 @media (max-width: 1100px) {
   .keys { grid-template-columns: repeat(3, 1fr); }
+  .keys div:nth-child(7) { display: none; }
   .keys div { padding: 10px 16px 11px; }
   .keys div:nth-child(3n + 1) { border-left: 0; padding-left: 0; }
   .keys div:nth-child(n + 4) { border-top: 1px solid var(--line); }
@@ -408,6 +488,70 @@ body.is-cut::after { opacity: 1; transition: none; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition-duration: 0.01ms !important; }
+}
+
+/* ---------- Phone as steering wheel (experimental): pairing panel and the mirrored wheel on the desktop ---------- */
+.remote-wheel { display: none; position: fixed; z-index: 5; right: var(--gutter); bottom: 22px; width: 168px; --yoke: 150px; pointer-events: none; }
+.is-remote.is-driving .remote-wheel { display: flex; }
+.pair { position: fixed; inset: 0; z-index: 25; display: grid; place-items: center; padding: 16px; overflow: auto; background: rgba(3, 4, 6, 0.74); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); opacity: 0; visibility: hidden; transition: opacity 0.3s, visibility 0.3s; }
+.show-pair .pair { opacity: 1; visibility: visible; }
+.pair-panel { --cut: 20px; width: min(780px, 100%); display: grid; grid-template-columns: auto minmax(0, 1fr); gap: clamp(20px, 3vw, 36px); align-items: center; padding: clamp(20px, 3vw, 34px); border: 1px solid var(--edge); background: var(--edge-tl), var(--edge-br), linear-gradient(var(--red), var(--red)) 0 0 / 96px 2px no-repeat, rgba(7, 8, 11, 0.97); clip-path: var(--clip-tl-br); transform: translateY(14px); transition: transform 0.4s var(--ease); }
+.show-pair .pair-panel { transform: none; }
+.pair-qr { display: grid; place-items: center; width: 232px; height: 232px; background: #fff; }
+.pair-qr canvas { display: block; width: 224px; height: 224px; image-rendering: pixelated; }
+.pair-body h2 { margin: 0 0 14px; font-family: var(--display); font-weight: 400; font-size: 21px; line-height: 1.2; letter-spacing: 0.08em; text-transform: uppercase; }
+.pair-steps { margin: 0 0 16px; padding-left: 20px; color: var(--soft); font-size: 14.5px; line-height: 1.5; }
+.pair-steps li::marker { color: var(--red); font-family: var(--mono); font-size: 12px; }
+.pair-code-row, .pair-link-row { display: flex; align-items: baseline; gap: 14px; margin: 0 0 8px; }
+.pair-label { flex: none; width: 96px; color: var(--muted); }
+.pair-code { font-family: var(--display); font-size: 20px; letter-spacing: 0.16em; }
+.pair-link { min-width: 0; font-family: var(--mono); font-size: 11px; color: var(--soft); overflow-wrap: anywhere; }
+.pair-status { margin: 14px 0 0; padding: 8px 12px; border: 1px solid var(--line-strong); border-left: 2px solid var(--amber); color: var(--amber); font-size: 10px; letter-spacing: 0.14em; }
+.pair-status.is-error { border-left-color: var(--red); color: #ff8b95; }
+.pair-actions { display: flex; gap: 10px; margin-top: 14px; }
+.pair-note { margin: 14px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+@media (max-width: 720px) {
+  .pair-panel { grid-template-columns: 1fr; justify-items: center; }
+  .pair-body { width: 100%; }
+}
+
+/* ---------- remote.html: the phone is the wheel ---------- */
+.rc { display: grid; grid-template-columns: minmax(0, 26fr) minmax(0, 48fr) minmax(0, 26fr); grid-template-rows: auto auto minmax(0, 1fr); grid-template-areas: 'bar bar bar' 'boost wheel fly' 'brake wheel gas'; gap: 10px; height: 100%; padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); background: radial-gradient(120% 90% at 50% 110%, rgba(255, 42, 58, 0.14), transparent 60%), var(--bg); touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.rc-bar { grid-area: bar; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 30px; }
+.rc-status { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); }
+.rc-status::before { content: ''; width: 7px; height: 7px; background: var(--muted); }
+.rc-status.is-live { color: var(--ink); }
+.rc-status.is-live::before { background: #46e08a; box-shadow: 0 0 10px #46e08a; }
+.rc-status.is-warn { color: var(--amber); }
+.rc-status.is-warn::before { background: var(--amber); }
+.rc-code { color: var(--muted); font-family: var(--mono); letter-spacing: 0.16em; }
+.rc-wheel { grid-area: wheel; display: flex; justify-content: center; min-width: 0; --yoke: min(100%, 130vh); --ball: clamp(30px, 11vmin, 56px); gap: 14px; }
+.rc-wheel .tilt-angle { font-size: 12px; padding: 5px 12px; }
+.rc-note { margin: 0; max-width: 34ch; color: var(--amber); font-size: 12px; line-height: 1.4; text-align: center; text-wrap: balance; }
+.rc-note:empty { display: none; }
+.rc-btn { --cut: 12px; display: grid; place-items: center; min-height: 56px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 0; background: var(--edge-tl), var(--edge-br), rgba(8, 9, 12, 0.7); clip-path: var(--clip-tl-br); font-weight: 600; font-size: 12px; letter-spacing: 0.16em; text-transform: uppercase; touch-action: none; -webkit-tap-highlight-color: transparent; }
+.rc-btn.is-held, .rc-btn:active { --edge: var(--ink); background: var(--ink); color: #08090c; }
+#rc-boost { grid-area: boost; }
+#rc-fly { grid-area: fly; --edge: var(--red); background: var(--red); color: #08090c; font-weight: 700; }
+#rc-recenter { min-height: 44px; padding-inline: 18px; }
+.rc .pedal { height: auto; min-height: 0; }
+.rc .pedal-name { font-size: clamp(18px, 6vmin, 30px); }
+.rc .pedal-sub { font-size: 10px; }
+#rc-brake { grid-area: brake; }
+#rc-gas { grid-area: gas; }
+@media (orientation: portrait) {
+  .rc { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto minmax(0, 0.8fr); grid-template-areas: 'bar bar' 'wheel wheel' 'boost fly' 'brake gas'; }
+  .rc-wheel { --yoke: min(100%, 60vh); }
+}
+.rc-start { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 16px; overflow: auto; background: rgba(3, 4, 6, 0.86); }
+.rc-start[hidden] { display: none; }
+.rc-start-panel { --cut: 18px; width: min(420px, 100%); display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 24px 22px; border: 1px solid var(--edge); background: var(--edge-tl), var(--edge-br), linear-gradient(var(--red), var(--red)) 50% 0 / 72px 2px no-repeat, rgba(8, 9, 12, 0.96); clip-path: var(--clip-tl-br); text-align: center; }
+.rc-start-panel h1 { margin: 0; font-family: var(--display); font-weight: 400; font-size: 17px; line-height: 1.4; letter-spacing: 0.08em; text-transform: uppercase; text-wrap: balance; }
+.rc-start-panel p { margin: 0; color: var(--soft); font-size: 14px; line-height: 1.5; text-wrap: pretty; }
+.rc-start-panel .btn { align-self: stretch; min-height: 54px; }
+@media (max-height: 420px) {
+  .rc-start-panel { padding: 14px 18px; gap: 8px; }
+  .rc-start-panel .tilt-hint-phone { display: none; }
 }
 
 .noscript { position: fixed; inset: 0; display: grid; place-content: center; padding: 24px; text-align: center; background: var(--bg); z-index: 100; }

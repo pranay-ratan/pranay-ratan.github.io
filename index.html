@@ -24,6 +24,15 @@
 </head>
 <body>
   <div id="stage" aria-hidden="true"></div>
+  <!-- The steering yoke, drawn once and reused by tilt mode and the paired-phone mirror -->
+  <svg class="svg-defs" width="0" height="0" aria-hidden="true" focusable="false">
+    <symbol id="yoke-shape" viewBox="0 0 250 120">
+      <polygon class="yoke-part" points="6,14 14,6 26,6 32,12 32,74 50,92 200,92 218,74 218,12 224,6 236,6 244,14 244,82 206,108 44,108 6,82" />
+      <path class="yoke-grip" d="M12 28H26M12 36H26M12 44H26M12 52H26M224 28H238M224 36H238M224 44H238M224 52H238" />
+      <path class="yoke-mark" d="M14 6H26M224 6H236" />
+      <path class="yoke-thumb" d="M58 100H74M176 100H192" />
+    </symbol>
+  </svg>
 
   <!-- Loading -->
   <div class="loader" aria-hidden="true">
@@ -55,6 +64,7 @@
       </div>
       <div class="intro-actions">
         <button id="start" class="btn btn-primary" type="button">Let's jump in <kbd>Enter</kbd></button>
+        <button id="start-tilt" class="btn btn-ghost btn-tilt" type="button"><span id="start-tilt-label">Phone as steering wheel</span> <span class="btn-tag">Experimental</span></button>
         <button id="intro-resume" class="btn btn-ghost" type="button">Skip the drive · View resume</button>
       </div>
     </div>
@@ -65,6 +75,7 @@
       <div><dt>Space / C</dt><dd>Climb to orbit / Descend</dd></div>
       <div><dt>M</dt><dd>Autopilot</dd></div>
       <div><dt>R</dt><dd>Resume</dd></div>
+      <div><dt>Phone</dt><dd>Steering wheel · experimental</dd></div>
     </dl>
   </section>
 
@@ -101,6 +112,62 @@
       <button id="btn-boost" type="button" aria-label="Boost">Boost</button>
       <button id="btn-up" class="fly-only" type="button" aria-label="Climb">▲</button>
       <button id="btn-down" class="fly-only" type="button" aria-label="Descend">▼</button>
+      <button id="tilt-recenter" class="tilt-only" type="button" aria-label="Recenter the steering">Re&shy;center</button>
+      <button id="tilt-exit" class="tilt-only" type="button" aria-label="Switch to the touch joystick">Stick</button>
+    </div>
+    <!-- Tilt to drive (experimental): pedals under the thumbs, and a yoke that turns with the phone -->
+    <button id="tilt-brake" class="pedal pedal-brake tilt-only" type="button" aria-label="Brake or reverse"><span class="pedal-name">Brake</span><span class="pedal-sub">Reverse</span></button>
+    <button id="tilt-gas" class="pedal pedal-gas tilt-only" type="button" aria-label="Accelerate"><span class="pedal-name">Go</span><span class="pedal-sub">Accelerate</span></button>
+    <div id="tilt-yoke" class="tilt-yoke tilt-only" aria-hidden="true">
+      <div class="yoke-stage">
+        <svg class="yoke" viewBox="0 0 250 120" focusable="false"><use href="#yoke-shape" /></svg>
+        <div class="attitude"><div class="attitude-ball"></div><div class="attitude-reticle"></div></div>
+      </div>
+      <span id="tilt-angle" class="tilt-angle">Centre</span>
+    </div>
+  </div>
+
+  <!-- Tilt to drive: first-run hint, and a notice when falling back to touch -->
+  <div id="tilt-hint" class="tilt-hint" role="status">
+    <svg class="tilt-hint-phone" viewBox="0 0 96 56" aria-hidden="true" focusable="false">
+      <polygon points="8,6 80,6 88,14 88,50 16,50 8,42" />
+      <path d="M40 28H56M48 20V36" />
+    </svg>
+    <p class="tilt-hint-title">Hold your phone like a steering wheel</p>
+    <p class="tilt-hint-text">Turn it to steer. In flight, tilt the top edge away to climb and toward you to descend. Thumbs on the pedals.</p>
+  </div>
+  <div id="toast" class="toast" role="status"></div>
+
+  <!-- Phone as steering wheel (experimental): the paired phone's wheel, mirrored on the desktop HUD -->
+  <div id="remote-wheel" class="remote-wheel" aria-hidden="true">
+    <div class="yoke-stage">
+      <svg class="yoke" viewBox="0 0 250 120" focusable="false"><use href="#yoke-shape" /></svg>
+      <div class="attitude"><div class="attitude-ball"></div><div class="attitude-reticle"></div></div>
+    </div>
+    <span class="tilt-angle">Phone · <span id="remote-angle">Centre</span></span>
+  </div>
+
+  <!-- Pairing panel -->
+  <div class="pair" role="dialog" aria-modal="true" aria-labelledby="pair-title">
+    <div class="pair-panel">
+      <div class="pair-qr"><canvas id="pair-qr" width="240" height="240" role="img" aria-label="QR code that opens the steering wheel page on your phone"></canvas></div>
+      <div class="pair-body">
+        <p class="menu-kicker">Experimental</p>
+        <h2 id="pair-title">Phone as steering wheel</h2>
+        <ol class="pair-steps">
+          <li>Scan the code with your phone's camera.</li>
+          <li>Tap <strong>Connect</strong> on the phone and allow motion access.</li>
+          <li>Hold it sideways like a wheel. The drive starts here once it connects.</li>
+        </ol>
+        <p class="pair-code-row"><span class="pair-label">Pairing code</span><output id="pair-code" class="pair-code"></output></p>
+        <p class="pair-link-row"><span class="pair-label">Or open</span><a id="pair-link" class="pair-link" target="_blank" rel="noopener"></a></p>
+        <p id="pair-status" class="pair-status" role="status"></p>
+        <div class="pair-actions">
+          <button id="pair-retry" class="btn btn-chip" type="button" hidden>Retry</button>
+          <button id="pair-cancel" class="btn btn-chip" type="button">Cancel</button>
+        </div>
+        <p class="pair-note">The phone links straight to this browser over WebRTC. The public PeerJS service only introduces the two devices.</p>
+      </div>
     </div>
   </div>
 

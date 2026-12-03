@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+  <title>Steering wheel · Drive the Portfolio</title>
+  <meta name="robots" content="noindex" />
+  <meta name="theme-color" content="#050608" />
+  <meta name="referrer" content="no-referrer" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M0 0H24L32 8V32H8L0 24Z' fill='%23050608'/><path d='M6 21 Q16 8 26 21' stroke='%23ff2a3a' stroke-width='3' fill='none' stroke-linecap='square'/></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Michroma&family=Saira:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- The phone half of "phone as steering wheel": this page is the controller for the car on the desktop. -->
+  <main class="rc">
+    <header class="rc-bar">
+      <span id="rc-status" class="rc-status" role="status">Not connected</span>
+      <span id="rc-code" class="rc-code" aria-label="Pairing code"></span>
+    </header>
+
+    <button id="rc-boost" class="rc-btn" type="button">Boost</button>
+    <button id="rc-fly" class="rc-btn" type="button" aria-label="Toggle flight mode">Fly</button>
+
+    <div id="rc-wheel" class="rc-wheel">
+      <div class="yoke-stage" aria-hidden="true">
+        <svg class="yoke" viewBox="0 0 250 120" focusable="false">
+          <polygon class="yoke-part" points="6,14 14,6 26,6 32,12 32,74 50,92 200,92 218,74 218,12 224,6 236,6 244,14 244,82 206,108 44,108 6,82" />
+          <path class="yoke-grip" d="M12 28H26M12 36H26M12 44H26M12 52H26M224 28H238M224 36H238M224 44H238M224 52H238" />
+          <path class="yoke-mark" d="M14 6H26M224 6H236" />
+          <path class="yoke-thumb" d="M58 100H74M176 100H192" />
+        </svg>
+        <div class="attitude"><div class="attitude-ball"></div><div class="attitude-reticle"></div></div>
+      </div>
+      <span id="rc-angle" class="tilt-angle" aria-hidden="true">Centre</span>
+      <button id="rc-recenter" class="rc-btn" type="button">Recenter</button>
+      <p id="rc-note" class="rc-note" role="status"></p>
+    </div>
+
+    <button id="rc-brake" class="pedal pedal-brake" type="button" aria-label="Brake or reverse"><span class="pedal-name">Brake</span><span class="pedal-sub">Reverse</span></button>
+    <button id="rc-gas" class="pedal pedal-gas" type="button" aria-label="Accelerate"><span class="pedal-name">Go</span><span class="pedal-sub">Accelerate</span></button>
+  </main>
+
+  <div id="rc-start" class="rc-start">
+    <div class="rc-start-panel">
+      <svg class="tilt-hint-phone" viewBox="0 0 96 56" aria-hidden="true" focusable="false">
+        <polygon points="8,6 80,6 88,14 88,50 16,50 8,42" />
+        <path d="M40 28H56M48 20V36" />
+      </svg>
+      <h1>Your phone is the steering wheel</h1>
+      <p id="rc-message">Hold it sideways with both hands. Turn it to steer the car on the big screen; in flight, tilt the top edge away to climb.</p>
+      <button id="rc-connect" class="btn btn-primary" type="button">Connect</button>
+    </div>
+  </div>
+
+  <noscript><p class="noscript">The steering wheel page needs JavaScript.</p></noscript>
+  <script type="module" src="src/remote.js"></script>
+</body>
+</html>

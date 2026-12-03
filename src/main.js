@@ -14,7 +14,7 @@ import { buildDistricts } from './districts.js';
 import { buildLandmarks } from './landmarks.js';
 import { createRoadster } from './car.js';
 import { createDriver, playBoarding, boardingCamera } from './driver.js';
-import { createControls } from './controls.js';
+import { createControls, tiltSupported } from './controls.js';
 import { createHud, buildResume } from './hud.js';
 
 const CARD_RANGE = 30;
@@ -159,12 +159,23 @@ async function startGame() {
   });
 
   const controls = createControls(
-    { joystick: $('joystick'), knob: $('knob'), fly: $('btn-fly'), up: $('btn-up'), down: $('btn-down'), boost: $('btn-boost') },
     {
-      isPaused: () => document.body.classList.contains('show-resume') || menuOpen,
+      joystick: $('joystick'), knob: $('knob'), fly: $('btn-fly'), up: $('btn-up'), down: $('btn-down'), boost: $('btn-boost'),
+      tilt: {
+        hud: $('tilt-yoke'), gas: $('tilt-gas'), brake: $('tilt-brake'), recenter: $('tilt-recenter'), exit: $('tilt-exit'),
+        angle: $('tilt-angle'), hint: $('tilt-hint'),
+      },
+      remote: {
+        qr: $('pair-qr'), code: $('pair-code'), link: $('pair-link'), status: $('pair-status'), retry: $('pair-retry'),
+        cancel: $('pair-cancel'), wheel: $('remote-wheel'), angle: $('remote-angle'),
+      },
+      toast: $('toast'),
+    },
+    {
+      isPaused: () => document.body.classList.contains('show-resume') || document.body.classList.contains('show-pair') || menuOpen,
       onAction(code) {
         if (code === 'Escape') { closeResume(); toggleMenu(false); autopilotTarget = null; }
-        if (mode === 'intro' && code === 'Enter' && !document.body.classList.contains('show-resume')) beginDrive();
+        if (mode === 'intro' && code === 'Enter' && !document.body.matches('.show-resume, .show-pair')) beginDrive();
         else if (mode === 'boarding' && code === 'Enter' && boardingTime > BOARDING_SKIP_AFTER) finishBoarding();
         if (mode !== 'drive') return;
         if (code === 'KeyM') toggleMenu();
@@ -202,6 +213,15 @@ async function startGame() {
     controls.setEnabled(true);
   }
   $('start').addEventListener('click', beginDrive);
+  // Experimental: a phone as the steering wheel. On a phone that means tilting this device; on a
+  // desktop it pairs a phone (which opens remote.html) and the drive starts when the phone connects.
+  const tiltHere = tiltSupported();
+  if (tiltHere) $('start-tilt-label').textContent = 'Tilt to drive';
+  $('start-tilt').addEventListener('click', () => {
+    if (!tiltHere) { controls.pairPhone(beginDrive); return; }
+    controls.startTilt();
+    beginDrive();
+  });
   $('open-menu').addEventListener('click', () => toggleMenu());
   $('close-menu').addEventListener('click', () => toggleMenu(false));
 

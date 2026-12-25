@@ -53,6 +53,8 @@ npm test
 
 These cover the sphere math, the car physics and collisions, the autopilot (including a simulated flight from Vancouver to Navi Mumbai that must land there), the coastline decoder and the content rules.
 
+Before committing a change to `src/` or `styles.css`, run `npm run stamp`. It versions the script links so visitors never get a new page with old cached scripts; a test fails if you forget.
+
 ## Deploy (GitHub Pages)
 
 1. Create a repo named `pranay-ratan.github.io` (or any name).

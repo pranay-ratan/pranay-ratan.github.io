@@ -372,3 +372,44 @@ export function autopilotDriveInput(state, target) {
     },
   };
 }
+
+const ROOF = Object.freeze({ margin: 8, sideMargin: 5, lookSeconds: 2.2, minLook: 40, maxLook: 280, step: 4, targetGap: 10, climbGain: 0.08 });
+
+/**
+ * Height of the tallest building standing on the car's straight path within `reach` units, or 0.
+ * @param {Readonly<CarState>} state
+ * @param {ReadonlyArray<{origin:number[], radius:number, boxes:ReadonlyArray<object>}>} districts
+ * @param {number} reach
+ */
+export function roofAhead(state, districts, reach) {
+  let tallest = 0;
+  for (const district of districts) {
+    if (arcDistance(state.p, district.origin) > district.radius + reach) continue;
+    for (let d = 0; d <= reach; d += ROOF.step) {
+      const [e, n] = sphereToLocal(district.origin, moveAlong(state.p, state.f, d / PLANET_RADIUS).p);
+      for (const b of district.boxes) {
+        if (b.height <= tallest) continue;
+        const m = ROOF.sideMargin;
+        if (e > b.minE - m && e < b.maxE + m && n > b.minN - m && n < b.maxN + m) tallest = b.height;
+      }
+    }
+  }
+  return tallest;
+}
+
+/**
+ * The autopilot's input, held above any rooftop between the car and its target.
+ * @param {Readonly<CarState>} state
+ * @param {{input:CarInput, distance:number}} plan from autopilotDriveInput
+ * @param {ReadonlyArray<object>} districts
+ * @returns {CarInput}
+ */
+export function clearRoofs(state, plan, districts) {
+  if (!state.flying) return plan.input;
+  const look = clamp(Math.abs(state.speed) * ROOF.lookSeconds, ROOF.minLook, ROOF.maxLook);
+  const roof = roofAhead(state, districts, Math.min(look, Math.max(0, plan.distance - ROOF.targetGap)));
+  const short = roof + ROOF.margin - state.alt;
+  if (roof === 0 || short < -ROOF.margin * 2) return plan.input;
+  const hold = clamp(short * ROOF.climbGain, 0, 1);
+  return { ...plan.input, climb: Math.max(plan.input.climb ?? 0, hold), flyToggle: false };
+}

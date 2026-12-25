@@ -7,7 +7,7 @@ import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 
 import { PROFILE, CATEGORIES, HUBS, LANDMARKS, SKILLS, TOUR_STOPS } from './data.js';
 import { PLANET_RADIUS, latLonToVec, vecToLatLon, headingVec, chartFrame } from './geo.js';
-import { createCarState, stepCar, resolveCollisions, nearestLandmark, autopilotDriveInput } from './physics.js';
+import { createCarState, stepCar, resolveCollisions, nearestLandmark, autopilotDriveInput, clearRoofs } from './physics.js';
 import { loadLandRings, buildEarthData } from './earth.js';
 import { startTour, stepTour, skipStop, tourView } from './tour.js';
 import { createGrade } from './grade.js';
@@ -23,6 +23,7 @@ const CARD_RANGE = 30;
 const CARD_MAX_ALTITUDE = 8;
 const MAX_DT = 0.05;
 const AUTOPILOT_HOP_SECONDS = 1.6;
+const HOP_CEILING = 110; // just above the tallest tower
 const HOVER_HEIGHT = 1;
 const ROAD_CLEARANCE = 0.04;
 const ALTITUDE_SCALE_UNIT = 260; // the car is drawn larger the higher it flies, so it never becomes a speck
@@ -284,7 +285,7 @@ async function startGame() {
     const target = landmarks.find((l) => l.id === autopilotTarget);
     const ap = autopilotDriveInput(state, target.p);
     if (ap.arrived) autopilotTarget = null;
-    return ap.input;
+    return clearRoofs(state, ap, districts.colliders);
   }
 
   const sun = new THREE.Vector3(...SUN_DIRECTION);
@@ -356,7 +357,7 @@ async function startGame() {
     const planned = mode !== 'drive' ? idle : autopilotTarget ? autopilotDrive(car) : manual;
     // If the autopilot runs into a building or monument, it pops up and flies over instead of pushing at it.
     hopTime = Math.max(0, hopTime - dt);
-    const input = autopilotTarget && hopTime > 0
+    const input = autopilotTarget && hopTime > 0 && car.alt < HOP_CEILING
       ? { ...planned, throttle: 0.5, accel: undefined, climb: 1, up: true, down: false, flyToggle: !car.flying }
       : planned;
     if (mode === 'drive') {

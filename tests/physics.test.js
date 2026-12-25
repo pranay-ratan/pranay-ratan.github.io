@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  createCarState, stepCar, resolveCollisions, nearestLandmark, autopilotInput, autopilotDriveInput,
+  createCarState, stepCar, resolveCollisions, nearestLandmark, autopilotInput, autopilotDriveInput, roofAhead, clearRoofs,
   speedScale, LIMITS,
 } from '../src/physics.js';
 import {
@@ -433,4 +433,37 @@ test('autopilot flies the same smooth trip at 30 and 120 frames per second', () 
     assert.ok(arcDistance(trip.settled.p, MEDIUM_HOP) < SMOOTH.finalDistance);
     assert.equal(trip.settled.alt, 0);
   }
+});
+
+test('roofAhead finds the tallest building on the path, and only on the path', () => {
+  const district = { origin: ORIGIN, radius: 300, boxes: [
+    { minE: -8, maxE: 8, minN: 60, maxN: 76, height: 80 },
+    { minE: -8, maxE: 8, minN: 30, maxN: 40, height: 20 },
+    { minE: 40, maxE: 56, minN: 60, maxN: 76, height: 200 },
+  ] };
+  const car = facingNorth({ alt: 20, flying: true });
+  assert.equal(roofAhead(car, [district], 100), 80);
+  assert.equal(roofAhead(car, [district], 45), 20);
+  assert.equal(roofAhead({ ...car, f: headingVec(ORIGIN, 180) }, [district], 100), 0);
+});
+
+test('clearing a tower on the way in never touches it and still lands promptly', () => {
+  const target = offsetOnSphere(ORIGIN, 0, 1400);
+  const district = { origin: target, radius: 300, boxes: [{ minE: -9, maxE: 9, minN: -75, maxN: -57, height: 95 }] };
+  let car = facingNorth();
+  let hits = 0;
+  let seconds = 0;
+  let peak = 0;
+  for (let arrived = false; !arrived && seconds < 60; seconds += 1 / 60) {
+    const ap = autopilotDriveInput(car, target);
+    arrived = ap.arrived;
+    const stepped = stepCar(car, clearRoofs(car, ap, [district]), 1 / 60);
+    car = resolveCollisions(stepped, district);
+    if (car !== stepped) hits += 1;
+    if (seconds > 8) peak = Math.max(peak, car.alt);
+  }
+  assert.equal(hits, 0);
+  assert.ok(seconds < 30, `took ${seconds.toFixed(1)}s`);
+  assert.equal(car.alt, 0);
+  assert.ok(peak < 260, `peak ${peak.toFixed(0)}`);
 });

@@ -10,6 +10,7 @@ import { PLANET_RADIUS, latLonToVec, vecToLatLon, headingVec, chartFrame } from 
 import { createCarState, stepCar, resolveCollisions, nearestLandmark, autopilotDriveInput, clearRoofs } from './physics.js';
 import { loadLandRings, buildEarthData } from './earth.js';
 import { startTour, stepTour, skipStop, tourView } from './tour.js';
+import { timed, bootPhases } from './boot.js';
 import { createGrade } from './grade.js';
 import { createPlanet, SUN_DIRECTION } from './planet.js';
 import { buildDistricts } from './districts.js';
@@ -142,15 +143,15 @@ async function startGame() {
   composer.addPass(grade.pass);
   const govern = createResolutionGovernor(renderer, composer);
 
-  const rings = await loadLandRings();
-  const earth = buildEarthData(rings, { width: isTouch ? 1024 : 2048 });
+  const rings = await timed('Fetch and decode coastlines', loadLandRings);
+  const earth = timed('Paint the globe', () => buildEarthData(rings, { width: isTouch ? 1024 : 2048 }));
   // Without coastline data the planet is all ocean; still let the hubs stand as built-up islands.
   const isLand = rings.length ? earth.isLand : () => true;
 
-  const planet = createPlanet(scene, renderer, { landTexture: earth.texture, hubs, lowDetail: isTouch });
-  const districts = buildDistricts(scene, hubs, landmarks, isLand);
+  const planet = timed('Planet and sky', () => createPlanet(scene, renderer, { landTexture: earth.texture, hubs, lowDetail: isTouch }));
+  const districts = timed('Plan and build five cities', () => buildDistricts(scene, hubs, landmarks, isLand));
   const beacons = buildLandmarks(scene, landmarks, hubs, CATEGORIES);
-  const roadster = createRoadster();
+  const roadster = timed('Loft the car body', createRoadster);
   scene.add(roadster.root);
   const driver = createDriver();
   driver.group.visible = false;
@@ -202,6 +203,7 @@ async function startGame() {
         if (mode !== 'drive') return;
         if (code === 'KeyM') toggleMenu();
         if (code === 'KeyR') openResume();
+        if (code === 'KeyX') toggleXray();
         if (code === 'KeyN' && tour) setTour(skipStop(tour));
       },
     },
@@ -235,6 +237,26 @@ async function startGame() {
     tourRequested = true;
     beginDrive();
   }
+
+  let xray = null;
+  let xrayWanted = false;
+
+  /** X-ray mode is fetched the first time it is opened. */
+  async function toggleXray() {
+    xrayWanted = !xrayWanted;
+    document.body.classList.toggle('show-xray', xrayWanted);
+    if (!xrayWanted) { xray?.dispose(); xray = null; return; }
+    try {
+      const { createXray } = await import('./xray.js');
+      if (!xrayWanted || xray) return;
+      xray = createXray({ renderer, scene, camera, root: $('xray'), divider: $('xray-cut'), districts: districts.colliders, boot: bootPhases(), onClose: toggleXray });
+    } catch (error) {
+      console.error('X-ray mode could not load.', error);
+      xrayWanted = false;
+      document.body.classList.remove('show-xray');
+    }
+  }
+  $('open-xray').addEventListener('click', toggleXray);
 
   let boardingTime = 0;
   let boardingFov = CHASE_SHOT.fov;
@@ -300,6 +322,7 @@ async function startGame() {
   const clock = new THREE.Clock();
   let firstFrame = true;
   let hopTime = 0;
+  let booting = true;
   let nightLevel = 0;
 
   function updateCamera(dt, time, scale) {
@@ -343,7 +366,11 @@ async function startGame() {
     camera.updateProjectionMatrix();
   }
 
+  renderer.info.autoReset = false; // count every pass of a frame, not just the last
+
   function frame() {
+    const frameStart = performance.now();
+    renderer.info.reset();
     const rawDt = clock.getDelta();
     const dt = Math.min(rawDt, MAX_DT);
     const time = clock.elapsedTime;
@@ -407,8 +434,15 @@ async function startGame() {
     hud.update(car, { activeId: active?.id ?? null, autopilotTarget, hovering, overLand });
 
     grade.update({ time, dt, speed: car.speed, alt: car.alt, boost: input.boost && input.throttle > 0, night: lighting.night, aspect: camera.aspect });
-    composer.render();
+    if (booting) timed('First frame, shaders included', () => composer.render());
+    else composer.render();
+    booting = false;
     labels.render(scene, camera);
+    if (xray && mode === 'drive') {
+      const info = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, programs: renderer.info.programs.length };
+      const target = landmarks.find((l) => l.id === autopilotTarget);
+      xray.update({ car, target: target?.p ?? null, targetName: target?.title ?? '', dt: rawDt, workMs: performance.now() - frameStart, info });
+    }
     if (firstFrame) {
       firstFrame = false;
       document.body.classList.add('is-ready');
@@ -428,6 +462,7 @@ async function startGame() {
   if (new URLSearchParams(location.search).has('debug')) {
     // Developer hook for inspecting and positioning the car from the console.
     window.portfolioDebug = {
+      boot: bootPhases,
       get car() { return car; },
       teleport(latDeg, lonDeg, alt = 0, bearing = 0) {
         const p = latLonToVec(latDeg, lonDeg);

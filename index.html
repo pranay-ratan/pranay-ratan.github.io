@@ -18,45 +18,77 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Michroma&family=Saira:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=07b4de06a4" />
+  <link rel="stylesheet" href="styles.css?v=6a4d6109c9" />
   <script type="importmap">
 {
   "imports": {
-    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
     "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-    "./src/car-body.js": "./src/car-body.js?v=07b4de06a4",
-    "./src/car-cabin.js": "./src/car-cabin.js?v=07b4de06a4",
-    "./src/car-door.js": "./src/car-door.js?v=07b4de06a4",
-    "./src/car-paint.js": "./src/car-paint.js?v=07b4de06a4",
-    "./src/car-wheels.js": "./src/car-wheels.js?v=07b4de06a4",
-    "./src/car.js": "./src/car.js?v=07b4de06a4",
-    "./src/cities.js": "./src/cities.js?v=07b4de06a4",
-    "./src/controls.js": "./src/controls.js?v=07b4de06a4",
-    "./src/data.js": "./src/data.js?v=07b4de06a4",
-    "./src/districts.js": "./src/districts.js?v=07b4de06a4",
-    "./src/driver-figure.js": "./src/driver-figure.js?v=07b4de06a4",
-    "./src/driver.js": "./src/driver.js?v=07b4de06a4",
-    "./src/earth.js": "./src/earth.js?v=07b4de06a4",
-    "./src/geo.js": "./src/geo.js?v=07b4de06a4",
-    "./src/grade.js": "./src/grade.js?v=07b4de06a4",
-    "./src/hud.js": "./src/hud.js?v=07b4de06a4",
-    "./src/lab.js": "./src/lab.js?v=07b4de06a4",
-    "./src/landmarks.js": "./src/landmarks.js?v=07b4de06a4",
-    "./src/main.js": "./src/main.js?v=07b4de06a4",
-    "./src/monuments.js": "./src/monuments.js?v=07b4de06a4",
-    "./src/physics.js": "./src/physics.js?v=07b4de06a4",
-    "./src/planet.js": "./src/planet.js?v=07b4de06a4",
-    "./src/props.js": "./src/props.js?v=07b4de06a4",
-    "./src/remote-host.js": "./src/remote-host.js?v=07b4de06a4",
-    "./src/remote-protocol.js": "./src/remote-protocol.js?v=07b4de06a4",
-    "./src/remote.js": "./src/remote.js?v=07b4de06a4",
-    "./src/shaders.js": "./src/shaders.js?v=07b4de06a4",
-    "./src/tilt.js": "./src/tilt.js?v=07b4de06a4",
-    "./src/topo.js": "./src/topo.js?v=07b4de06a4",
-    "./src/tour.js": "./src/tour.js?v=07b4de06a4"
+    "./src/boot.js": "./src/boot.js?v=6a4d6109c9",
+    "./src/car-body.js": "./src/car-body.js?v=6a4d6109c9",
+    "./src/car-cabin.js": "./src/car-cabin.js?v=6a4d6109c9",
+    "./src/car-door.js": "./src/car-door.js?v=6a4d6109c9",
+    "./src/car-paint.js": "./src/car-paint.js?v=6a4d6109c9",
+    "./src/car-wheels.js": "./src/car-wheels.js?v=6a4d6109c9",
+    "./src/car.js": "./src/car.js?v=6a4d6109c9",
+    "./src/cities.js": "./src/cities.js?v=6a4d6109c9",
+    "./src/controls.js": "./src/controls.js?v=6a4d6109c9",
+    "./src/data.js": "./src/data.js?v=6a4d6109c9",
+    "./src/districts.js": "./src/districts.js?v=6a4d6109c9",
+    "./src/driver-figure.js": "./src/driver-figure.js?v=6a4d6109c9",
+    "./src/driver.js": "./src/driver.js?v=6a4d6109c9",
+    "./src/earth.js": "./src/earth.js?v=6a4d6109c9",
+    "./src/geo.js": "./src/geo.js?v=6a4d6109c9",
+    "./src/grade.js": "./src/grade.js?v=6a4d6109c9",
+    "./src/hud.js": "./src/hud.js?v=6a4d6109c9",
+    "./src/lab.js": "./src/lab.js?v=6a4d6109c9",
+    "./src/landmarks.js": "./src/landmarks.js?v=6a4d6109c9",
+    "./src/main.js": "./src/main.js?v=6a4d6109c9",
+    "./src/monuments.js": "./src/monuments.js?v=6a4d6109c9",
+    "./src/physics.js": "./src/physics.js?v=6a4d6109c9",
+    "./src/planet.js": "./src/planet.js?v=6a4d6109c9",
+    "./src/props.js": "./src/props.js?v=6a4d6109c9",
+    "./src/remote-host.js": "./src/remote-host.js?v=6a4d6109c9",
+    "./src/remote-protocol.js": "./src/remote-protocol.js?v=6a4d6109c9",
+    "./src/remote.js": "./src/remote.js?v=6a4d6109c9",
+    "./src/shaders.js": "./src/shaders.js?v=6a4d6109c9",
+    "./src/tilt.js": "./src/tilt.js?v=6a4d6109c9",
+    "./src/topo.js": "./src/topo.js?v=6a4d6109c9",
+    "./src/tour.js": "./src/tour.js?v=6a4d6109c9",
+    "./src/xray.js": "./src/xray.js?v=6a4d6109c9"
   }
 }
   </script>
+  <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js" />
+  <link rel="modulepreload" href="src/boot.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/car-body.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/car-cabin.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/car-door.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/car-paint.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/car-wheels.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/car.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/cities.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/controls.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/data.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/districts.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/driver-figure.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/driver.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/earth.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/geo.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/grade.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/hud.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/landmarks.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/main.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/monuments.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/physics.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/planet.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/props.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/remote-host.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/remote-protocol.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/shaders.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/tilt.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/topo.js?v=6a4d6109c9" />
+  <link rel="modulepreload" href="src/tour.js?v=6a4d6109c9" />
 </head>
 <body>
   <div id="stage" aria-hidden="true"></div>
@@ -112,7 +144,7 @@
       <div><dt>Space / C</dt><dd>Climb to orbit / Descend</dd></div>
       <div><dt>M</dt><dd>Autopilot</dd></div>
       <div><dt>R</dt><dd>Resume</dd></div>
-      <div><dt>Phone</dt><dd>Steering wheel · experimental</dd></div>
+      <div><dt>X</dt><dd>X-ray the engine</dd></div>
     </dl>
   </section>
 
@@ -120,6 +152,7 @@
   <header class="hud-top">
     <div class="brand"><img class="brand-avatar" src="photos/pranay.jpg" alt="" width="36" height="36" /><span class="brand-text"><span class="brand-role">Driver</span><span class="brand-name">Pranay Ratan</span></span></div>
     <div class="hud-actions">
+      <button id="open-xray" class="btn btn-chip" type="button">X-ray <kbd>X</kbd></button>
       <button id="open-tour" class="btn btn-chip" type="button">Tour <kbd>T</kbd></button>
       <button id="open-menu" class="btn btn-chip" type="button">Autopilot <kbd>M</kbd></button>
       <button id="open-resume" class="btn btn-chip" type="button">Resume <kbd>R</kbd></button>
@@ -139,6 +172,10 @@
     <div class="dash-speed"><span id="speed">0</span><small>km/h</small></div>
     <div class="dash-cell dash-alt"><span class="dash-label">Alt<span class="dash-label-long">itude</span></span><b id="alt">0 m</b></div>
   </div>
+
+  <!-- X-ray mode: the cut between picture and geometry, and the panel xray.js fills -->
+  <div id="xray-cut" class="xray-cut" aria-hidden="true"></div>
+  <aside id="xray" class="xray" aria-label="X-ray: how this page works"></aside>
 
   <!-- Highlights tour -->
   <div id="tour-bar" class="tour-bar" role="group" aria-label="Highlights tour">
@@ -238,6 +275,6 @@
 
   <noscript><p class="noscript">This portfolio needs JavaScript for the 3D map. Find me on <a href="https://github.com/pranay-ratan">GitHub</a> and <a href="https://www.linkedin.com/in/pranay-ratan/">LinkedIn</a>.</p></noscript>
 
-  <script type="module" src="src/main.js?v=07b4de06a4"></script>
+  <script type="module" src="src/main.js?v=6a4d6109c9"></script>
 </body>
 </html>

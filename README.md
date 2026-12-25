@@ -1,7 +1,26 @@
 # Drive the Portfolio
 
-Pranay Ratan's portfolio as a planet. Visitors fly a faceted electric roadster around a small Earth with real coastlines and land at the places the work happened: Metro Vancouver, Seattle, North Bay (Ontario), Montréal and Navi Mumbai (India). Each glowing beacon is a resume item. Drive up to one and its card slides in.
+[![test](https://github.com/pranay-ratan/pranay-ratan.github.io/actions/workflows/test.yml/badge.svg)](https://github.com/pranay-ratan/pranay-ratan.github.io/actions/workflows/test.yml)
 
+**[pranay-ratan.github.io](https://pranay-ratan.github.io/)** · [start the 90-second tour](https://pranay-ratan.github.io/#tour) · [read it as a resume](https://pranay-ratan.github.io/#resume)
+
+Pranay Ratan's portfolio as a planet. Fly a roadster around a small Earth and land where the work happened: Metro Vancouver, Seattle, North Bay, Montréal and Navi Mumbai.
+
+![X-ray mode: the finished picture on the left, the same scene as raw geometry on the right, with the autopilot's predicted path](docs/xray.jpg)
+
+*Press **X** while driving. The right half is the live scene as raw geometry, and the amber line is the autopilot's future, computed by running the real physics ahead of the car.*
+
+## What is interesting in here
+
+- **No model files and no build step.** The car body is lofted from character lines, cities are planned by code (road network, lots, sightlines, monument sites), and the planet is a shader over public coastline data. The browser runs the source as written.
+- **Physics on a sphere, as pure functions.** The car's state is a unit position and a unit tangent, moved along great circles ([`src/physics.js`](src/physics.js), [`src/geo.js`](src/geo.js)). There is no flat map underneath and no special case at the poles. Because a step never mutates its input, the same code drives the car, predicts its path in X-ray mode and runs in the tests.
+- **An autopilot that flies a profile.** It takes off, cruises at a height that suits the distance, glides down with look-ahead braking and stays above rooftops on its path. Tests fly whole trips and check for smooth acceleration, a soft landing and zero contact with a tower placed in the way.
+- **Your phone as the steering wheel.** Scan a code and tilt to steer over a WebRTC data channel. Every message is validated and clamped before it reaches the car ([`src/remote-protocol.js`](src/remote-protocol.js)).
+- **It degrades.** Render scale follows the frame rate, a missing coastline file leaves an ocean planet, and without WebGL you get the full resume.
+
+## Controls
+
+- **X-ray:** X
 - **Drive:** W A S D or the arrow keys · **Boost:** Shift
 - **Fly:** F, then Space / C to climb and descend. The higher you go, the faster you travel, all the way to orbit.
 - **Highlights tour:** T, or the start-screen button. Five stops in about 90 seconds, ending on the contact card. `/#tour` starts it from a link; `TOUR_STOPS` in `src/data.js` sets the route.

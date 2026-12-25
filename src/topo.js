@@ -15,10 +15,10 @@ function decodeArc(arc, transform) {
 
 /** Stitch a ring's arcs together. Negative indices mean "arc ~i, reversed". */
 function stitchRing(arcIndices, arcs) {
-  return arcIndices.reduce((ring, index) => {
+  return arcIndices.flatMap((index, i) => {
     const points = index >= 0 ? arcs[index] : [...arcs[~index]].reverse();
-    return ring.length ? [...ring, ...points.slice(1)] : [...points];
-  }, []);
+    return i === 0 ? points : points.slice(1); // neighbouring arcs share their joint
+  });
 }
 
 function collectPolygons(geometry) {

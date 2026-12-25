@@ -19,6 +19,7 @@ const SPAN_SAMPLES = Object.freeze([0, 0.04, 0.1, 0.17, 0.25, 0.33, 0.41, 0.5, 0
 export const SPANS_PER_SIDE = 10;
 const MAIN_STEP = 0.02;
 const CREASE_OFFSET = 0.01;
+const ARCH_REACH = 0.15; // no vertex further than this outside an arch touches one inside it
 const SIDE_SPAN_LIMIT = 7.9; // arches only cut the body side, never the hood or roof planes
 const TAIL_AXIS_Y = 0.68;
 const NOSE_AXIS_Y = 0.28;
@@ -143,7 +144,7 @@ function cutWheelArches(positions, spans, stationCount, ringCount) {
     for (let i = 0; i < stationCount; i += 1) {
       for (let j = 0; j < ringCount; j += 1) {
         const v = i * ringCount + j;
-        if (inside[v] || Math.abs(positions[v * 3]) <= wellInnerX || spans[v] >= SIDE_SPAN_LIMIT) continue;
+        if (inside[v] || Math.abs(positions[v * 3]) <= wellInnerX || spans[v] >= SIDE_SPAN_LIMIT || dist[v] > wheel.arch + ARCH_REACH) continue;
         // All eight neighbours: triangles also join diagonal corners of each grid cell.
         const jPrev = (j + ringCount - 1) % ringCount;
         const jNext = (j + 1) % ringCount;

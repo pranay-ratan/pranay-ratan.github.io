@@ -63,7 +63,7 @@ void main() {
   float near = 1.0 - smoothstep(250.0, 900.0, dist);
 
   // Coastline: threshold the soft mask, with a little noise so close-up shores look natural.
-  float wobble = (fbm(N * 300.0) - 0.5) * near;
+  float wobble = near > 0.0 ? (vnoise(N * 600.0) - 0.5) * 0.7 * near : 0.0;
   vec3 m = texture2D(tLand, vUv + vec2(wobble * 0.0012, wobble * 0.0009)).rgb;
   float aa = fwidth(m.r) * 0.9 + 0.004;
   float land = smoothstep(0.5 - aa, 0.5 + aa, m.r);
@@ -90,6 +90,15 @@ void main() {
     float d = acos(clamp(dot(N, uHubs[i].xyz), -1.0, 1.0)) * ${PLANET_RADIUS.toFixed(1)};
     float paved = 1.0 - smoothstep(uHubs[i].w * 0.72, uHubs[i].w, d);
     landCol = mix(landCol, landCol * 0.7 + vec3(0.012, 0.014, 0.018), paved * 0.55);
+  }
+  // Close-up ground: tufts and bare patches, fading out before they can shimmer.
+  float close = 1.0 - smoothstep(18.0, 110.0, dist);
+  if (close > 0.0) {
+    float tuft = vnoise(vPos * 5.5) * 0.6 + vnoise(vPos * 15.0) * 0.4;
+    float patchy = smoothstep(0.42, 0.62, vnoise(vPos * 0.21));
+    vec3 lush = landCol * (0.62 + 0.85 * tuft) + vec3(0.004, 0.012, 0.002);
+    vec3 bare = mix(landCol, vec3(0.115, 0.095, 0.07), 0.6) * (0.75 + 0.5 * tuft);
+    landCol = mix(landCol, mix(lush, bare, patchy * 0.7), close);
   }
   float beach = smoothstep(0.5, 0.515, m.r) * (1.0 - smoothstep(0.55, 0.6, m.r));
   landCol = mix(landCol, vec3(0.46, 0.4, 0.28), beach * 0.75);
@@ -245,8 +254,8 @@ void main() {
   vec3 N = normalize(vPos);
   // Domain-warped noise gives swirling weather systems instead of blobs.
   vec3 drift = vec3(uTime * 0.004, 0.0, uTime * 0.002);
-  vec3 warp = vec3(fbm(N * 4.0 + drift), fbm(N * 4.0 + 5.2), fbm(N * 4.0 + 9.7 - drift)) - 0.5;
-  float n = fbm(N * 7.0 + warp * 2.2) * 0.6 + fbm(N * 26.0 + warp * 3.0) * 0.28 + fbm(N * 90.0) * 0.12;
+  vec3 warp = (vec3(vnoise(N * 5.0 + drift), vnoise(N * 5.0 + 5.2), vnoise(N * 5.0 + 9.7 - drift)) - 0.5) * 0.8;
+  float n = fbm(N * 7.0 + warp * 2.2) * 0.6 + fbm(N * 26.0 + warp * 3.0) * 0.28 + vnoise(N * 110.0) * 0.12;
   float cover = smoothstep(0.47, 0.66, n);
   float ndl = dot(N, uSun);
   float day = smoothstep(-0.16, 0.2, ndl);

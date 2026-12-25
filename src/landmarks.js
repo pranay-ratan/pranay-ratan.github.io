@@ -6,6 +6,9 @@ import { PLANET_RADIUS, KM_PER_UNIT, arcDistance, chartFrame } from './geo.js';
 const BEACON_LABEL_RANGE = 420;
 const AREA_LABEL_RANGE = 260;
 const HUB_LABEL_MIN_ALTITUDE = 140;
+const MAX_LABELS = 6;
+const LABEL_PADDING = 6;
+const DECLUTTER_EVERY = 6; // frames
 const BEAM_HEIGHT = 90;
 const HUB_BEAM_HEIGHT = 520;
 const OCCLUSION_RADIUS = PLANET_RADIUS * 0.992;
@@ -14,7 +17,7 @@ function beamMaterial(color) {
   return new THREE.ShaderMaterial({
     uniforms: { uColor: { value: new THREE.Color(color) }, uBoost: { value: 0 } },
     vertexShader: 'varying float vY; void main(){ vY = uv.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-    fragmentShader: 'uniform vec3 uColor; uniform float uBoost; varying float vY; void main(){ float a = pow(1.0 - vY, 2.2) * (0.16 + uBoost * 0.2); gl_FragColor = vec4(uColor * (0.9 + uBoost * 0.5), a); }',
+    fragmentShader: 'uniform vec3 uColor; uniform float uBoost; varying float vY; void main(){ float a = pow(clamp(1.0 - vY, 0.0, 1.0), 2.2) * (0.16 + uBoost * 0.2); gl_FragColor = vec4(uColor * (0.9 + uBoost * 0.5), a); }',
     transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
   });
 }
@@ -65,7 +68,7 @@ export function buildLandmarks(scene, landmarks, hubs, categories) {
     ring.position.y = 0.25;
     const pad = new THREE.Mesh(
       new THREE.CircleGeometry(11, 48),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.09, depthWrite: false }),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.025, depthWrite: false }),
     );
     pad.rotation.x = -Math.PI / 2;
     pad.position.y = 0.16;
@@ -121,19 +124,22 @@ export function buildLandmarks(scene, landmarks, hubs, categories) {
   /**
    * @param {number} time
    * @param {number[]} carP unit position of the car
-   * @param {THREE.Vector3} cameraPosition
+   * @param {THREE.PerspectiveCamera} camera
    * @param {string|null} activeId landmark the car is parked at
    */
-  function update(time, carP, cameraPosition, activeId) {
+  function update(time, carP, camera, activeId) {
+    const cameraPosition = camera.position;
     const cameraAltitude = cameraPosition.length() - PLANET_RADIUS;
     beacons.forEach((b) => {
       const active = b.lm.id === activeId;
       b.gem.rotation.y = time * 1.2 + b.phase;
       b.gem.position.y = 9 + Math.sin(time * 2 + b.phase) * 0.8;
       b.ring.scale.setScalar(active ? 1 + Math.sin(time * 6) * 0.06 : 1);
-      b.material.uniforms.uBoost.value += ((active ? 1 : 0) - b.material.uniforms.uBoost.value) * 0.1;
+      // Parked at a beacon, its beam would stand right in front of the car: fade it out and let the ring mark the spot.
+      b.material.uniforms.uBoost.value += ((active ? -0.8 : 0) - b.material.uniforms.uBoost.value) * 0.1;
       const d = arcDistance(carP, b.lm.p);
-      const visible = d < BEACON_LABEL_RANGE && cameraAltitude < 260 && !hiddenByPlanet(cameraPosition, b.world);
+      b.distance = d;
+      const visible = !active && d < BEACON_LABEL_RANGE && cameraAltitude < 260 && !hiddenByPlanet(cameraPosition, b.world);
       setTag(b.tag, visible, (BEACON_LABEL_RANGE - d) / 140);
       b.tag.element.classList.toggle('is-active', active);
     });
@@ -148,9 +154,40 @@ export function buildLandmarks(scene, landmarks, hubs, categories) {
       h.material.uniforms.uBoost.value = 0.8;
       h.areas.forEach((a) => {
         const ad = arcDistance(carP, a.p);
+        a.distance = ad;
         setTag(a.tag, ad < AREA_LABEL_RANGE && cameraAltitude < 160, (AREA_LABEL_RANGE - ad) / 90);
       });
     });
+    frame += 1;
+    if (frame % DECLUTTER_EVERY === 0) declutter(camera);
+  }
+
+  const areaTags = hubMarkers.flatMap((h) => h.areas);
+  const point = new THREE.Vector3();
+  const sizes = new WeakMap();
+  let frame = 0;
+
+  /** Show the nearest labels first and hide any that would overlap one already shown, or a HUD panel. */
+  function declutter(camera) {
+    const { innerWidth: w, innerHeight: h } = window;
+    const taken = [...document.querySelectorAll('.nav-pod, .hud-actions, .brand, .dash, .card.is-open')].map((node) => node.getBoundingClientRect());
+    const byDistance = (list) => list.filter((x) => x.tag.visible).sort((a, b) => a.distance - b.distance);
+    let shown = 0;
+    for (const item of [...byDistance(beacons), ...byDistance(areaTags)]) {
+      const node = item.tag.element;
+      item.tag.getWorldPosition(point).project(camera);
+      if (!sizes.has(node) && node.offsetWidth) sizes.set(node, [node.offsetWidth / 2 + LABEL_PADDING, node.offsetHeight / 2 + LABEL_PADDING]);
+      const [hw, hh] = sizes.get(node) ?? [90, 26];
+      const x = (point.x * 0.5 + 0.5) * w;
+      const y = (0.5 - point.y * 0.5) * h;
+      const box = { left: x - hw, right: x + hw, top: y - hh, bottom: y + hh };
+      const clash = point.z > 1 || shown >= MAX_LABELS
+        || taken.some((t) => box.left < t.right && box.right > t.left && box.top < t.bottom && box.bottom > t.top);
+      node.classList.toggle('is-crowded', clash);
+      if (clash) continue;
+      taken.push(box);
+      shown += 1;
+    }
   }
 
   return { update };

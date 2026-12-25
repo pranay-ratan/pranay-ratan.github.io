@@ -100,6 +100,8 @@ export function createPlanet(scene, renderer, { landTexture, hubs, lowDetail }) 
   scene.add(shadowCatcher);
 
   // Reflection map: the same sky shader rendered into a small cube map around the car.
+  const haze = new THREE.FogExp2(0x000000, 0);
+  scene.fog = haze;
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene();
   const envMaterial = new THREE.ShaderMaterial({ ...SKY_SHADER, uniforms: skyUniforms(), side: THREE.BackSide, depthTest: false, depthWrite: false });
@@ -153,7 +155,10 @@ export function createPlanet(scene, renderer, { landTexture, hubs, lowDetail }) 
     key.position.copy(carPos).addScaledVector(keyDir, 320);
     key.target.position.copy(carPos);
     hemi.position.copy(carUp);
-    hemi.color.setRGB(0.03 + 0.42 * day + 0.25 * twilight, 0.045 + 0.55 * day + 0.12 * twilight, 0.1 + 0.78 * day + 0.1 * twilight);
+    hemi.color.setRGB(0.075 + 0.38 * day + 0.25 * twilight, 0.11 + 0.49 * day + 0.12 * twilight, 0.22 + 0.66 * day + 0.1 * twilight);
+    // Aerial haze gives distance between near and far objects; it thins out as the camera climbs.
+    haze.color.setRGB(0.012 + 0.4 * day + 0.34 * twilight, 0.02 + 0.52 * day + 0.12 * twilight, 0.05 + 0.68 * day + 0.08 * twilight);
+    haze.density = 0.0042 / (1 + cameraAltitude * 0.035);
     hemi.groundColor.setRGB(0.01 + 0.1 * day, 0.012 + 0.1 * day, 0.016 + 0.08 * day);
     hemi.intensity = 0.9;
 

@@ -609,3 +609,6 @@ export const ROLES = Object.freeze([
 export function roleForHash(hash) {
   return ROLES.find((role) => role.hash === hash) ?? null;
 }
+
+/** The highlights tour, in flying order. It ends on the contact card. */
+export const TOUR_STOPS = Object.freeze(['sfss-vp', 'saykind', 'ontario-northland', 'testify', 'contact']);

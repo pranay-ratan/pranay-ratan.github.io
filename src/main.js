@@ -5,11 +5,13 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 
-import { PROFILE, CATEGORIES, HUBS, LANDMARKS, SKILLS } from './data.js';
+import { PROFILE, CATEGORIES, HUBS, LANDMARKS, SKILLS, TOUR_STOPS } from './data.js';
 import { PLANET_RADIUS, latLonToVec, vecToLatLon, headingVec, chartFrame } from './geo.js';
 import { createCarState, stepCar, resolveCollisions, nearestLandmark, autopilotDriveInput } from './physics.js';
 import { loadLandRings, buildEarthData } from './earth.js';
-import { createPlanet } from './planet.js';
+import { startTour, stepTour, skipStop, tourView } from './tour.js';
+import { createGrade } from './grade.js';
+import { createPlanet, SUN_DIRECTION } from './planet.js';
 import { buildDistricts } from './districts.js';
 import { buildLandmarks } from './landmarks.js';
 import { createRoadster } from './car.js';
@@ -30,6 +32,8 @@ const START_SPOT = Object.freeze({ hub: 'vancouver', at: [16.5, -1.5], bearing: 
 const CHASE_SHOT = Object.freeze({ pos: [0, 3.4, -9.5], look: [0, 1.2, 6], fov: 60 }); // the driving camera at rest, where the boarding shot ends
 const BOARDING_SKIP_AFTER = 0.6; // seconds before a key press may skip the boarding scene
 const INTRO = Object.freeze({ lat: 40, lon: -133, bearing: 50, altitude: 1150 });
+const HERO_SHIFT = 0.23; // on wide screens the start screen frames the car this far right of centre, clear of the text
+const TOUR_ORBIT_RATE = 0.075; // radians a second the camera drifts round a parked car during the tour
 const TARGET_FRAME_MS = 1000 / 50;
 const RESTORE_FRAME_MS = 18.5; // just above a 60 Hz display's 16.7 ms, so quality can come back
 
@@ -71,7 +75,7 @@ function placeWorld() {
 }
 
 function createRenderer() {
-  const renderer = new THREE.WebGLRenderer({ antialias: !isTouch, powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, isTouch ? 1.5 : 1.75));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -119,10 +123,22 @@ async function startGame() {
   labels.domElement.style.transition = 'opacity 0.5s';
   $('stage').append(labels.domElement);
 
-  const composer = new EffectComposer(renderer);
+  // Effects render off screen, where the canvas's own anti-aliasing does not apply: multisample the target instead.
+  const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType }));
+  composer.renderTarget2.samples = isTouch ? 2 : 4; // the buffer the scene pass draws into; the full-screen passes need none
+  composer.setPixelRatio(renderer.getPixelRatio());
+  composer.setSize(window.innerWidth, window.innerHeight);
+  const grade = createGrade({ reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches });
   composer.addPass(new RenderPass(scene, camera));
-  composer.addPass(new UnrealBloomPass(new THREE.Vector2(window.innerWidth / 2, window.innerHeight / 2), 0.42, 0.55, 0.95));
+  const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth / 2, window.innerHeight / 2), 0.42, 0.55, 0.95);
+  // Bloom smears one invalid pixel across the whole picture, so drop any before they reach it.
+  bloom.materialHighPassFilter.fragmentShader = bloom.materialHighPassFilter.fragmentShader.replace(
+    'vec4 texel = texture2D( tDiffuse, vUv );',
+    'vec4 texel = texture2D( tDiffuse, vUv ); if (any(isnan(texel)) || any(isinf(texel))) texel = vec4(0.0);',
+  );
+  composer.addPass(bloom);
   composer.addPass(new OutputPass());
+  composer.addPass(grade.pass);
   const govern = createResolutionGovernor(renderer, composer);
 
   const rings = await loadLandRings();
@@ -144,6 +160,9 @@ async function startGame() {
   let mode = 'intro';
   let autopilotTarget = null;
   let menuOpen = false;
+  let tour = null;
+  let tourRequested = false;
+  let orbit = 0;
 
   const toggleMenu = (open = !menuOpen) => {
     menuOpen = open;
@@ -153,6 +172,7 @@ async function startGame() {
   const hud = createHud({
     landmarks, hubs, categories: CATEGORIES, miniRings: earth.miniRings,
     onNavigate: (id) => {
+      endTour();
       autopilotTarget = id;
       toggleMenu(false);
     },
@@ -174,15 +194,46 @@ async function startGame() {
     {
       isPaused: () => document.body.classList.contains('show-resume') || document.body.classList.contains('show-pair') || menuOpen,
       onAction(code) {
-        if (code === 'Escape') { closeResume(); toggleMenu(false); autopilotTarget = null; }
+        if (code === 'Escape') { closeResume(); toggleMenu(false); autopilotTarget = null; endTour(); }
+        if (code === 'KeyT' && !document.body.matches('.show-resume, .show-pair')) { requestTour(); return; }
         if (mode === 'intro' && code === 'Enter' && !document.body.matches('.show-resume, .show-pair')) beginDrive();
         else if (mode === 'boarding' && code === 'Enter' && boardingTime > BOARDING_SKIP_AFTER) finishBoarding();
         if (mode !== 'drive') return;
         if (code === 'KeyM') toggleMenu();
         if (code === 'KeyR') openResume();
+        if (code === 'KeyN' && tour) setTour(skipStop(tour));
       },
     },
   );
+
+  /** Adopt a new tour state: head for its stop, and keep the tour bar in step. */
+  function setTour(next) {
+    const moved = next && (next.index !== tour?.index || next.phase !== tour?.phase);
+    tour = next?.phase === 'done' ? null : next;
+    document.body.classList.toggle('is-touring', Boolean(tour));
+    if (!tour) return;
+    const view = tourView(tour);
+    $('tour-fill').style.transform = `scaleX(${view.progress})`;
+    if (!moved) return;
+    const stop = landmarks.find((l) => l.id === tour.stops[tour.index]);
+    if (tour.phase === 'travel') autopilotTarget = stop.id;
+    $('tour-count').textContent = `${view.number} / ${view.total}`;
+    $('tour-name').textContent = `${tour.phase === 'travel' ? 'Next: ' : ''}${['experience', 'community'].includes(stop.category) ? stop.org : stop.title}`;
+    $('tour-next').textContent = view.last ? 'Finish' : 'Next';
+  }
+
+  function endTour() {
+    if (tour?.phase === 'travel') autopilotTarget = null;
+    setTour(null);
+  }
+
+  /** Start the tour now, or straight after the boarding scene when asked for from the start screen. */
+  function requestTour() {
+    toggleMenu(false);
+    if (mode === 'drive') { setTour(startTour(TOUR_STOPS)); return; }
+    tourRequested = true;
+    beginDrive();
+  }
 
   let boardingTime = 0;
   let boardingFov = CHASE_SHOT.fov;
@@ -211,7 +262,11 @@ async function startGame() {
     document.body.classList.remove('is-boarding');
     document.body.classList.add('is-driving');
     controls.setEnabled(true);
+    if (tourRequested) { tourRequested = false; requestTour(); }
   }
+  ['start-tour', 'open-tour'].forEach((id) => $(id).addEventListener('click', requestTour));
+  $('tour-next').addEventListener('click', () => { if (tour) setTour(skipStop(tour)); });
+  $('tour-end').addEventListener('click', endTour);
   $('start').addEventListener('click', beginDrive);
   // Experimental: a phone as the steering wheel. On a phone that means tilting this device; on a
   // desktop it pairs a phone (which opens remote.html) and the drive starts when the phone connects.
@@ -232,6 +287,7 @@ async function startGame() {
     return ap.input;
   }
 
+  const sun = new THREE.Vector3(...SUN_DIRECTION);
   const up = new THREE.Vector3();
   const fwd = new THREE.Vector3();
   const left = new THREE.Vector3();
@@ -255,16 +311,22 @@ async function startGame() {
       lookAt.copy(place(shot.look));
       boardingFov = shot.fov;
     } else if (mode === 'intro') {
-      const a = time * 0.1 + 2.4;
-      desired = carPos.clone().addScaledVector(left, Math.cos(a) * 10.5 * scale).addScaledVector(fwd, Math.sin(a) * 10.5 * scale).addScaledVector(up, 8.5 * scale);
-      lookAt.copy(carPos).addScaledVector(up, 0.4 * scale);
+      // Drift to and fro on the sunlit side of the car.
+      const sunSide = Math.atan2(sun.dot(fwd), sun.dot(left));
+      const a = sunSide + 0.95 + Math.sin(time * 0.16) * 0.4;
+      desired = carPos.clone().addScaledVector(left, Math.cos(a) * 10.6 * scale).addScaledVector(fwd, Math.sin(a) * 10.6 * scale).addScaledVector(up, 6.6 * scale);
+      lookAt.copy(carPos).addScaledVector(up, -0.5 * scale);
     } else {
       // Smooth only the camera's heading, so it stays locked behind the car at any speed.
       camFwd.lerp(fwd, 1 - Math.exp(-dt * 4));
       camFwd.addScaledVector(up, -camFwd.dot(up)).normalize();
       const back = 9.5 * scale + Math.min(8, Math.abs(car.speed) * 0.03);
-      desired = carPos.clone().addScaledVector(camFwd, -back).addScaledVector(up, 3.4 * scale + car.alt * 0.035);
-      lookAt.copy(carPos).addScaledVector(fwd, 6 * scale).addScaledVector(up, 1.2 * scale - car.alt * 0.06);
+      // On the tour the camera drifts round the parked car, and settles behind it again to leave.
+      orbit = tour?.phase === 'dwell' ? orbit + dt * TOUR_ORBIT_RATE : orbit * Math.exp(-dt * 1.8);
+      const ahead = Math.max(0, 1 - Math.abs(orbit) * 2.2);
+      const viewDir = camFwd.clone().applyAxisAngle(up, orbit);
+      desired = carPos.clone().addScaledVector(viewDir, -back).addScaledVector(up, 3.4 * scale + car.alt * 0.035);
+      lookAt.copy(carPos).addScaledVector(fwd, 6 * scale * ahead).addScaledVector(up, 1.2 * scale - car.alt * 0.06);
     }
     if (firstFrame || mode === 'boarding') camPos.copy(desired); // the boarding shot is already a smooth path
     camPos.lerp(desired, 1 - Math.exp(-dt * (mode === 'intro' ? 2 : 12)));
@@ -275,6 +337,8 @@ async function startGame() {
     camera.near = 0.4 * scale;
     const fov = 60 + Math.min(14, (Math.abs(car.speed) / (1 + car.alt / 60)) * 0.16);
     camera.fov = mode === 'boarding' ? boardingFov : camera.fov + (fov - camera.fov) * 0.1;
+    if (mode === 'intro' && camera.aspect > 1.2) camera.setViewOffset(window.innerWidth, window.innerHeight, -window.innerWidth * HERO_SHIFT, 0, window.innerWidth, window.innerHeight);
+    else if (camera.view?.enabled) camera.clearViewOffset();
     camera.updateProjectionMatrix();
   }
 
@@ -286,7 +350,7 @@ async function startGame() {
 
     const { lat, lon } = vecToLatLon(car.p);
     const overLand = isLand(lat, lon);
-    if (autopilotTarget && controls.isManual()) autopilotTarget = null;
+    if (controls.isManual()) { autopilotTarget = null; endTour(); }
     const manual = controls.read();
     const idle = { throttle: 0, steer: 0, boost: false, up: false, down: false, flyToggle: false };
     const planned = mode !== 'drive' ? idle : autopilotTarget ? autopilotDrive(car) : manual;
@@ -304,6 +368,11 @@ async function startGame() {
     if (mode === 'boarding') {
       boardingTime = boardingFrozenAt ?? boardingTime + dt;
       if (playBoarding(driver, roadster.setDoor, boardingTime)) finishBoarding();
+    }
+    if (tour && mode === 'drive') {
+      const paused = menuOpen || document.body.classList.contains('show-resume');
+      const next = stepTour(tour, { dt, arrived: !autopilotTarget, paused });
+      if (next !== tour) setTour(next);
     }
     const hovering = !overLand && !car.flying && car.alt <= HOVER_HEIGHT + 0.3;
     const active = mode === 'drive' && car.alt < CARD_MAX_ALTITUDE ? nearestLandmark(car.p, landmarks, CARD_RANGE) : null;
@@ -333,9 +402,10 @@ async function startGame() {
       speed: car.speed, steer: input.steer, flying: car.flying || hovering || mode === 'intro',
       boost: input.boost && input.throttle > 0, braking: input.throttle < 0 && car.speed > 1, night: lighting.night, dt,
     });
-    beacons.update(time, car.p, camera.position, active?.id ?? null);
+    beacons.update(time, car.p, camera, active?.id ?? null);
     hud.update(car, { activeId: active?.id ?? null, autopilotTarget, hovering, overLand });
 
+    grade.update({ time, dt, speed: car.speed, alt: car.alt, boost: input.boost && input.throttle > 0, night: lighting.night, aspect: camera.aspect });
     composer.render();
     labels.render(scene, camera);
     if (firstFrame) {
@@ -376,6 +446,7 @@ async function startGame() {
   }
 
   renderer.setAnimationLoop(frame);
+  if (location.hash === '#tour') requestTour(); // a link that starts the tour by itself
   // Safety net: never leave the loading screen up if the first frame is delayed (e.g. a background tab).
   setTimeout(() => document.body.classList.add('is-ready'), 1500);
 }

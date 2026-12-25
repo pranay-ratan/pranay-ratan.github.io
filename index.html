@@ -7,6 +7,12 @@
   <meta name="description" content="Pranay Ratan, Data Science at SFU (BI and ML). Fly a roadster around the planet to see what I have built in Vancouver, Seattle, North Bay, Montréal and Navi Mumbai." />
   <meta property="og:title" content="Pranay Ratan · Drive the Portfolio" />
   <meta property="og:description" content="Fly a roadster around the planet to see what I have built and where." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://pranay-ratan.github.io/" />
+  <meta property="og:image" content="https://pranay-ratan.github.io/photos/share.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
   <meta name="theme-color" content="#050608" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M0 0H24L32 8V32H8L0 24Z' fill='%23050608'/><path d='M6 21 Q16 8 26 21' stroke='%23ff2a3a' stroke-width='3' fill='none' stroke-linecap='square'/></svg>" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -64,6 +70,7 @@
       </div>
       <div class="intro-actions">
         <button id="start" class="btn btn-primary" type="button">Let's jump in <kbd>Enter</kbd></button>
+        <button id="start-tour" class="btn btn-ghost" type="button">90-second highlights tour <kbd>T</kbd></button>
         <button id="start-tilt" class="btn btn-ghost btn-tilt" type="button"><span id="start-tilt-label">Phone as steering wheel</span> <span class="btn-tag">Experimental</span></button>
         <button id="intro-resume" class="btn btn-ghost" type="button">Skip the drive · View resume</button>
       </div>
@@ -83,6 +90,7 @@
   <header class="hud-top">
     <div class="brand"><img class="brand-avatar" src="photos/pranay.jpg" alt="" width="36" height="36" /><span class="brand-text"><span class="brand-role">Driver</span><span class="brand-name">Pranay Ratan</span></span></div>
     <div class="hud-actions">
+      <button id="open-tour" class="btn btn-chip" type="button">Tour <kbd>T</kbd></button>
       <button id="open-menu" class="btn btn-chip" type="button">Autopilot <kbd>M</kbd></button>
       <button id="open-resume" class="btn btn-chip" type="button">Resume <kbd>R</kbd></button>
     </div>
@@ -100,6 +108,15 @@
     <div class="dash-cell dash-mode"><span class="dash-label">Mode</span><span id="mode" class="gear">D</span></div>
     <div class="dash-speed"><span id="speed">0</span><small>km/h</small></div>
     <div class="dash-cell dash-alt"><span class="dash-label">Alt<span class="dash-label-long">itude</span></span><b id="alt">0 m</b></div>
+  </div>
+
+  <!-- Highlights tour -->
+  <div id="tour-bar" class="tour-bar" role="group" aria-label="Highlights tour">
+    <span class="tour-count" id="tour-count"></span>
+    <span class="tour-name" id="tour-name" role="status"></span>
+    <button id="tour-next" class="tour-btn" type="button">Next</button>
+    <button id="tour-end" class="tour-btn" type="button">I'll drive</button>
+    <span class="tour-progress" aria-hidden="true"><span id="tour-fill"></span></span>
   </div>
 
   <aside id="card" class="card" aria-live="polite"></aside>
@@ -134,7 +151,7 @@
       <path d="M40 28H56M48 20V36" />
     </svg>
     <p class="tilt-hint-title">Hold your phone like a steering wheel</p>
-    <p class="tilt-hint-text">Turn it to steer. In flight, tilt the top edge away to climb and toward you to descend. Thumbs on the pedals.</p>
+    <p class="tilt-hint-text">Turn it to steer. In flight, pull the top edge toward you to climb and push it away to descend. Thumbs on the pedals.</p>
   </div>
   <div id="toast" class="toast" role="status"></div>
 

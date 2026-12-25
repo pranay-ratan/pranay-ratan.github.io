@@ -56,7 +56,7 @@ function flameMaterial(inner, outer) {
     // Soft-edged plume: bright core at the nozzle, fading along its length and toward its silhouette.
     fragmentShader: `uniform vec3 uInner; uniform vec3 uOuter; uniform float uPower; varying vec2 vUv; varying vec3 vN; varying vec3 vV;
       void main(){
-        float t = 1.0 - vUv.y;
+        float t = clamp(1.0 - vUv.y, 0.0, 1.0); // multisampling can push vUv just past 1
         float facing = pow(abs(dot(normalize(vN), normalize(vV))), 1.4);
         vec3 col = mix(uOuter, uInner, pow(t, 3.0)) * (1.0 + 2.5 * t * t);
         gl_FragColor = vec4(col * uPower, facing * pow(t, 1.2) * 0.85 * uPower);
@@ -239,7 +239,7 @@ export function createRoadster() {
     paint.uniforms.uTail.value = (braking ? 5.5 : 2.6) + night * 1.2;
     headGlow.material.opacity = 0.2 + night * 0.8;
     tailGlow.material.opacity = (braking ? 1 : 0.5) * (0.45 + night * 0.55);
-    beam.intensity = night * 260;
+    beam.intensity = night * 130;
   }
 
   return { root, update, setDoor };

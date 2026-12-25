@@ -4,6 +4,7 @@ Pranay Ratan's portfolio as a planet. Visitors fly a faceted electric roadster a
 
 - **Drive:** W A S D or the arrow keys · **Boost:** Shift
 - **Fly:** F, then Space / C to climb and descend. The higher you go, the faster you travel, all the way to orbit.
+- **Highlights tour:** T, or the start-screen button. Five stops in about 90 seconds, ending on the contact card. `/#tour` starts it from a link; `TOUR_STOPS` in `src/data.js` sets the route.
 - **Autopilot:** M opens Destinations. Pick one and the car flies there, anywhere on the planet.
 - **Resume:** R, or the "Just show me the resume" button. Linking to `/#resume` opens straight to the plain resume (good for recruiters).
 - **Phone:** on-screen joystick plus FLY and boost buttons.

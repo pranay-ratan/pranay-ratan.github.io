@@ -4,6 +4,7 @@
 // always agree.
 import * as THREE from 'three';
 import { PLANET_RADIUS, chartFrame, offsetOnSphere, sphereToLocal, vecToLatLon, arcDistance, directionTo, moveAlong } from './geo.js';
+import { createTree, createTraffic } from './props.js';
 import { createMonuments, planMonument, rectGap } from './monuments.js';
 
 const UNIT_SCALE = new THREE.Vector3(1, 1, 1);
@@ -13,7 +14,13 @@ const ROAD_STEP = 3;
 const LAMP_SPACING = 30;
 const BEACON_CLEARANCE = 22;
 const TRAFFIC_COLORS = Object.freeze([0xd9dde3, 0x2a2f38, 0x9a1c22, 0x1d3b6a, 0xc8a24a, 0x4a4f57]);
-const TREE_CLEARANCE = 3;
+const TREE_CLEARANCE = 12;
+const SIGHTLINE_WIDTH = 13; // ground kept open between a monument and the stops people first see it from
+const SIGHTLINE_STOPS = 2;
+const TRAFFIC_STOP_GAP = 17; // traffic fades out this far from a beacon, and gives way to the player
+const TRAFFIC_PLAYER_GAP = 9;
+const TRAFFIC_FADE = 6;
+const CITY_DRAW_DISTANCE = 900;
 const NEIGHBOUR_RANGE = 160; // how far outside a hub another hub's stops and roads still matter to it
 const NESTED_HUB_MARGIN = 12;
 const AUTOPILOT_FLY_DISTANCE = 110; // physics.js: the autopilot drives trips up to this long and flies longer ones
@@ -68,6 +75,14 @@ function placement(hub, e, n, height, scale, yaw = 0) {
   m.scale(scale);
   m.setPosition(up.multiplyScalar(PLANET_RADIUS + height));
   return m;
+}
+
+/** Distance from (e, n) to the segment a-b. */
+function segmentGap([ae, an], [be, bn], e, n) {
+  const dx = be - ae;
+  const dy = bn - an;
+  const t = Math.min(1, Math.max(0, ((e - ae) * dx + (n - an) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(e - ae - dx * t, n - an - dy * t);
 }
 
 /** Road network: a minimum spanning tree over the stops plus a few short extra links for loops. */
@@ -193,17 +208,6 @@ function buildingMaterial(nightUniform) {
         totalEmissiveRadiance += mix(vec3(1.0, 0.76, 0.42), vec3(0.6, 0.8, 1.0), step(0.82, wh)) * win * step(1.0 - 0.6 * uNight, wh) * 1.5;`);
   };
   return material;
-}
-
-function treeGeometry(kind) {
-  if (kind === 'palm') {
-    const trunk = new THREE.CylinderGeometry(0.22, 0.34, 9, 6).translate(0, 4.5, 0);
-    const crown = new THREE.IcosahedronGeometry(2.6, 0).scale(1.3, 0.45, 1.3).translate(0, 9.4, 0);
-    return { trunk, crown, color: 0x1f5a2a };
-  }
-  const trunk = new THREE.CylinderGeometry(0.3, 0.4, 2, 5).translate(0, 1, 0);
-  const crown = new THREE.ConeGeometry(2.7, 9, 6).translate(0, 6, 0);
-  return { trunk, crown, color: 0x123524 };
 }
 
 function instanced(geometry, material, matrices, colors) {
@@ -349,12 +353,14 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
   const lampGlow = new THREE.MeshBasicMaterial({ color: 0x000000 });
   const postMaterial = new THREE.MeshStandardMaterial({ color: 0x15181d, roughness: 0.6, metalness: 0.6 });
   const unitBox = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
-  const trafficGeometry = new THREE.BoxGeometry(1.9, 1.15, 4.3).translate(0, 0.75, 0);
-  const trafficMaterial = new THREE.MeshStandardMaterial({ roughness: 0.35, metalness: 0.6, emissive: 0xffe2b0, emissiveIntensity: 0 });
+  const trafficParts = createTraffic();
   const traffic = [];
+  const scale = new THREE.Vector3();
   const monuments = createMonuments();
   const layouts = hubs.map((hub) => hubLayout(hub, landmarks));
   const sites = planMonuments(layouts, hubs, isLand);
+
+  const groups = [];
 
   const colliders = layouts.map(({ hub, stops, roads, rail, samples }) => {
     const style = STYLES[hub.id];
@@ -371,9 +377,14 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
       .map(([, other]) => ({ at: sphereToLocal(hub.p, other.p), reach: other.reach }))
       .filter((other) => Math.hypot(other.at[0], other.at[1]) < hub.radius + NEIGHBOUR_RANGE);
     const monumentGap = (e, n) => (site ? rectGap(site.bounds, e, n) : Infinity);
+    const views = site
+      ? [...stops].sort((a, b) => Math.hypot(a.at[0] - site.e, a.at[1] - site.n) - Math.hypot(b.at[0] - site.e, b.at[1] - site.n)).slice(0, SIGHTLINE_STOPS)
+      : [];
+    const inSightline = (e, n) => views.some((stop) => segmentGap(stop.at, [site.e, site.n], e, n) < SIGHTLINE_WIDTH);
     const neighbourGap = (e, n) => neighbours.reduce((best, m) => Math.min(best, Math.hypot(m.at[0] - e, m.at[1] - n) - m.reach), Infinity);
 
     const group = new THREE.Group();
+    groups.push({ hub, group });
     if (roads.length) group.add(new THREE.Mesh(ribbonGeometry(hub, roads, ROAD_WIDTH, ROAD_HEIGHT), roadMaterial));
     if (rail.length) group.add(new THREE.Mesh(ribbonGeometry(hub, rail, 4.4, ROAD_HEIGHT + 0.02), railMaterial));
 
@@ -401,7 +412,7 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
         const crown = h > 34 ? h * (0.18 + rnd() * 0.2) : 0; // tall towers get a set-back crown
         const footprint = { minE: je - w / 2, maxE: je + w / 2, minN: jn - d / 2, maxN: jn + d / 2, height: h };
         footprints.push(footprint);
-        if (monumentGap(je, jn) < Math.max(w, d) / 2 + plaza || neighbourGap(je, jn) < Math.max(w, d) / 2) continue;
+        if (monumentGap(je, jn) < Math.max(w, d) / 2 + plaza || neighbourGap(je, jn) < Math.max(w, d) / 2 || inSightline(je, jn)) continue;
         matrices.push(placement(hub, je, jn, -0.2, new THREE.Vector3(w, h, d)));
         colors.push(color);
         boxes.push(footprint);
@@ -414,8 +425,9 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
     if (matrices.length) group.add(instanced(unitBox, buildings, matrices, colors));
 
     // Trees anywhere that is land, off the road and clear of buildings, beacons and monuments.
-    const tree = treeGeometry(style.tree);
-    const trunks = [];
+    const tree = createTree(style.tree);
+    const trees = [];
+    const treeColors = [];
     let planted = 0;
     for (let i = 0; i < style.trees * 4 && planted < style.trees; i += 1) {
       const a = rnd() * Math.PI * 2;
@@ -424,16 +436,15 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
       const n = Math.sin(a) * r;
       const clear = footprints.every((b) => e < b.minE - 3 || e > b.maxE + 3 || n < b.minN - 3 || n > b.maxN + 3);
       if (!clear || roadGap(e, n) < ROAD_WIDTH / 2 + 3 || beaconGap(e, n) < BEACON_CLEARANCE || !onLand(e, n)) continue;
-      const s = 0.7 + rnd() * 0.9;
+      const s = 0.55 + rnd() * 0.75;
       const matrix = placement(hub, e, n, -0.1, new THREE.Vector3(s, s * (0.85 + rnd() * 0.4), s), rnd() * 6);
       planted += 1;
-      if (monumentGap(e, n) < TREE_CLEARANCE || neighbourGap(e, n) < TREE_CLEARANCE) continue;
-      trunks.push(matrix);
+      if (monumentGap(e, n) < TREE_CLEARANCE || neighbourGap(e, n) < TREE_CLEARANCE || inSightline(e, n)) continue;
+      trees.push(matrix);
+      const light = 0.78 + ((planted * 7) % 10) * 0.05;
+      treeColors.push(new THREE.Color(light * (0.94 + ((planted * 3) % 5) * 0.05), light, light * 0.94));
     }
-    if (trunks.length) {
-      group.add(instanced(tree.trunk, new THREE.MeshStandardMaterial({ color: 0x3a2a1c, roughness: 1 }), trunks));
-      group.add(instanced(tree.crown, new THREE.MeshStandardMaterial({ color: tree.color, roughness: 1, flatShading: true }), trunks));
-    }
+    if (trees.length) group.add(instanced(tree.geometry, tree.material, trees, treeColors));
 
     // Street lamps along the roads.
     const posts = [];
@@ -467,11 +478,14 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
       line, offset: rnd(), speed: (0.012 + rnd() * 0.01) * (k % 2 ? 1 : -1), lane: k % 2 ? 2.6 : -2.6, key: r,
     })));
     if (cars.length) {
-      const fleet = new THREE.InstancedMesh(trafficGeometry, trafficMaterial, cars.length);
-      fleet.castShadow = true;
-      fleet.frustumCulled = false;
-      cars.forEach((_, i) => fleet.setColorAt(i, new THREE.Color(TRAFFIC_COLORS[i % TRAFFIC_COLORS.length])));
-      group.add(fleet);
+      const fleet = Object.entries(trafficParts).map(([part, { geometry, material }]) => {
+        const mesh = new THREE.InstancedMesh(geometry, material, cars.length);
+        mesh.castShadow = part === 'body';
+        mesh.frustumCulled = false;
+        if (part === 'body') cars.forEach((_, i) => mesh.setColorAt(i, new THREE.Color(TRAFFIC_COLORS[i % TRAFFIC_COLORS.length])));
+        return mesh;
+      });
+      group.add(...fleet);
       traffic.push({ hub, cars, fleet });
     }
 
@@ -497,13 +511,17 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
       night.value = n;
       roadMaterial.emissiveIntensity = n * 0.7;
       lampGlow.color.setRGB(2.6 * n + 0.05, 2.0 * n + 0.05, 1.2 * n + 0.04);
-      trafficMaterial.emissiveIntensity = n * 0.35;
+      trafficParts.head.material.color.setRGB(0.9 + 3 * n, 0.9 + 2.7 * n, 0.85 + 2.1 * n);
+      trafficParts.tail.material.color.setRGB(0.7 + 2.4 * n, 0.05, 0.05);
       monuments.setNight(n);
     },
     /** Move the traffic. Only the district the player is near is animated. */
     update(time, carP) {
+      // Instanced cities are not culled by the renderer, so skip the ones too far round the planet to see.
+      groups.forEach(({ hub, group }) => { group.visible = arcDistance(carP, hub.p) < hub.radius + CITY_DRAW_DISTANCE; });
       for (const { hub, cars, fleet } of traffic) {
         if (arcDistance(carP, hub.p) > hub.radius + 260) continue;
+        const player = sphereToLocal(hub.p, carP);
         cars.forEach((c, i) => {
           const last = c.line.length - 1;
           const t = (((c.offset + time * c.speed) % 1) + 1) % 1;
@@ -517,10 +535,15 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
           const side = c.speed > 0 ? c.lane : -c.lane;
           const e = a[0] + dx * k + (dy / len) * side;
           const n = a[1] + dy * k - (dx / len) * side;
-          const yaw = Math.atan2(dx, -dy); // local +z is south, so heading (east, north) maps to (x, -z)
-          fleet.setMatrixAt(i, placement(hub, e, n, ROAD_HEIGHT, UNIT_SCALE, yaw));
+          const yaw = Math.atan2(dx, -dy) + (c.speed < 0 ? Math.PI : 0); // local +z is south, so heading (east, north) maps to (x, -z)
+          // Shrink away near beacons and near the player, so traffic never parks itself in the shot.
+          const ends = Math.min(Math.hypot(e - c.line[0][0], n - c.line[0][1]), Math.hypot(e - c.line[last][0], n - c.line[last][1])) - TRAFFIC_STOP_GAP;
+          const room = Math.min(ends, Math.hypot(e - player[0], n - player[1]) - TRAFFIC_PLAYER_GAP);
+          scale.setScalar(Math.max(0.0001, Math.min(1, room / TRAFFIC_FADE)));
+          const matrix = placement(hub, e, n, ROAD_HEIGHT, scale, yaw);
+          fleet.forEach((mesh) => mesh.setMatrixAt(i, matrix));
         });
-        fleet.instanceMatrix.needsUpdate = true;
+        fleet.forEach((mesh) => { mesh.instanceMatrix.needsUpdate = true; });
       }
     },
   };

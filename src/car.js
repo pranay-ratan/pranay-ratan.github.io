@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { createBodyGeometry, splitDoor, CAR_DIMENSIONS, DOOR } from './car-body.js';
 import { createBodyMaterial, REAR_THRUSTERS } from './car-paint.js';
+import { createHeadlightVolumes } from './volumes.js';
 import { createWheel } from './car-wheels.js';
 import { createCabin, createCabinMaterials } from './car-cabin.js';
 import { createDoor, edgeBand } from './car-door.js';
@@ -193,6 +194,9 @@ export function createRoadster() {
     return flame;
   });
 
+  const volumes = createHeadlightVolumes();
+  chassis.add(volumes.group);
+
   let spin = 0;
   let lean = 0;
   let pitch = 0;
@@ -240,6 +244,9 @@ export function createRoadster() {
     headGlow.material.opacity = 0.2 + night * 0.8;
     tailGlow.material.opacity = (braking ? 1 : 0.5) * (0.45 + night * 0.55);
     beam.intensity = night * 130;
+    volumes.group.visible = night > 0.02;
+    volumes.material.uniforms.uPower.value = night * 0.75;
+    volumes.material.uniforms.uTime.value = time;
   }
 
   return { root, update, setDoor };

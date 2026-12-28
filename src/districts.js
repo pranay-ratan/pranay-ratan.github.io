@@ -4,6 +4,10 @@
 // always agree.
 import * as THREE from 'three';
 import { PLANET_RADIUS, chartFrame, offsetOnSphere, sphereToLocal, vecToLatLon, arcDistance, directionTo, moveAlong } from './geo.js';
+import { createAsphalt, createConcrete, createRoadPaint } from './surfaces.js';
+import { makeWet } from './reflections.js';
+import { createLampVolumes } from './volumes.js';
+import { createGrass } from './grass.js';
 import { createTree, createTraffic } from './props.js';
 import { createMonuments, planMonument, rectGap } from './monuments.js';
 
@@ -21,6 +25,7 @@ const TRAFFIC_STOP_GAP = 17; // traffic fades out this far from a beacon, and gi
 const TRAFFIC_PLAYER_GAP = 9;
 const TRAFFIC_FADE = 6;
 const CITY_DRAW_DISTANCE = 900;
+const PAD_RADIUS = 11.8; // a beacon's ring
 const NEIGHBOUR_RANGE = 160; // how far outside a hub another hub's stops and roads still matter to it
 const NESTED_HUB_MARGIN = 12;
 const AUTOPILOT_FLY_DISTANCE = 110; // physics.js: the autopilot drives trips up to this long and flies longer ones
@@ -165,47 +170,48 @@ function ribbonGeometry(hub, lines, width, height) {
   return geo;
 }
 
-function roadTextures() {
-  const make = (draw) => {
-    const c = document.createElement('canvas');
-    c.width = 128; c.height = 256;
-    draw(c.getContext('2d'));
-    const t = new THREE.CanvasTexture(c);
-    t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = 8;
-    t.colorSpace = THREE.SRGBColorSpace;
-    return t;
-  };
-  const lines = (g, edge, dash) => {
-    g.fillStyle = edge; g.fillRect(6, 0, 4, 256); g.fillRect(118, 0, 4, 256);
-    g.fillStyle = dash; g.fillRect(62, 0, 4, 112);
-  };
-  const map = make((g) => { g.fillStyle = '#1d2026'; g.fillRect(0, 0, 128, 256); lines(g, '#c9ced6', '#e0b24a'); });
-  const glow = make((g) => { g.fillStyle = '#000'; g.fillRect(0, 0, 128, 256); lines(g, '#5ab4ff', '#ffb648'); });
-  return { map, glow };
-}
-
 /** Standard material whose shader draws proportioned, randomly lit windows on instanced boxes. */
 function buildingMaterial(nightUniform) {
+  const concrete = { value: createConcrete() };
   const material = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.35 });
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uNight = nightUniform;
+    shader.uniforms.tConcrete = concrete;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vBld;\nvarying vec3 vBldN;\nvarying float vSeed;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vBld;\nvarying vec3 vBldN;\nvarying float vSeed;\nvarying float vRoof;\nvarying vec3 vAcross;\nvarying vec3 vUpward;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vec3 bScale = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
-        vBld = position * bScale; vBldN = normal; vSeed = instanceMatrix[3].x * 0.37 + instanceMatrix[3].z * 0.11;`);
+        vBld = position * bScale; vBldN = normal; vSeed = instanceMatrix[3].x * 0.37 + instanceMatrix[3].z * 0.11;
+        vRoof = bScale.y;
+        vec3 across = abs(normal.x) > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+        vec3 upward = abs(normal.y) > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
+        vAcross = normalize((viewMatrix * modelMatrix * instanceMatrix * vec4(across, 0.0)).xyz);
+        vUpward = normalize((viewMatrix * modelMatrix * instanceMatrix * vec4(upward, 0.0)).xyz);`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uNight;\nvarying vec3 vBld;\nvarying vec3 vBldN;\nvarying float vSeed;')
+      .replace('#include <common>', '#include <common>\nuniform float uNight;\nuniform sampler2D tConcrete;\nvarying vec3 vBld;\nvarying vec3 vBldN;\nvarying float vSeed;\nvarying float vRoof;\nvarying vec3 vAcross;\nvarying vec3 vUpward;')
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec2 wg = vec2(abs(vBldN.x) > 0.5 ? vBld.z : vBld.x, vBld.y) / vec2(1.7, 2.3);
         vec2 wf = fract(wg);
         float win = step(0.2, wf.x) * step(wf.x, 0.8) * step(0.28, wf.y) * step(wf.y, 0.78) * (1.0 - step(0.5, abs(vBldN.y)));
         float wh = fract(sin(dot(floor(wg) + vSeed, vec2(12.9898, 78.233))) * 43758.5453);
+        vec2 slab = vec2(abs(vBldN.x) > 0.5 ? vBld.z : vBld.x, abs(vBldN.y) > 0.5 ? vBld.z : vBld.y);
+        vec3 slabTex = texture2D(tConcrete, slab / 6.8 + vSeed).rgb;
+        diffuseColor.rgb *= 0.62 + 0.75 * slabTex.b;
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03, 0.04, 0.055), win);`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.12, win);')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.35 + 0.6 * slabTex.b, 0.08, win);')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        // Cast concrete relief on the walls, and a bevel where each pane is set back into them.
+        vec2 relief = (slabTex.rg - 0.5) * 1.5 * (1.0 - win);
+        vec2 inset = vec2(smoothstep(0.16, 0.2, wf.x) * (1.0 - smoothstep(0.2, 0.25, wf.x)) - smoothstep(0.75, 0.8, wf.x) * (1.0 - smoothstep(0.8, 0.84, wf.x)),
+          smoothstep(0.24, 0.28, wf.y) * (1.0 - smoothstep(0.28, 0.32, wf.y)) - smoothstep(0.74, 0.78, wf.y) * (1.0 - smoothstep(0.78, 0.82, wf.y)));
+        relief += inset * 0.9 * (1.0 - step(0.5, abs(vBldN.y)));
+        normal = normalize(normal + vAcross * relief.x + vUpward * relief.y);`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        totalEmissiveRadiance += mix(vec3(1.0, 0.76, 0.42), vec3(0.6, 0.8, 1.0), step(0.82, wh)) * win * step(1.0 - 0.6 * uNight, wh) * 1.5;`);
+        totalEmissiveRadiance += mix(vec3(1.0, 0.76, 0.42), vec3(0.6, 0.8, 1.0), step(0.82, wh)) * win * step(1.0 - 0.6 * uNight, wh) * 1.5;
+        // Neon line round the roof of about half the taller buildings, bright enough to bloom.
+        float neon = smoothstep(0.55, 0.42, abs(vRoof - 1.0 - vBld.y)) * step(16.0, vRoof) * step(0.5, fract(vSeed * 3.7)) * (1.0 - step(0.5, abs(vBldN.y)));
+        float hue = fract(vSeed * 7.3);
+        totalEmissiveRadiance += (hue < 0.4 ? vec3(0.1, 0.75, 1.0) : hue < 0.7 ? vec3(1.0, 0.16, 0.42) : vec3(1.0, 0.6, 0.18)) * neon * (0.5 + 3.2 * uNight);`);
   };
   return material;
 }
@@ -258,7 +264,7 @@ function setPieces(hub, rnd) {
     station.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
     const lake = new THREE.Mesh(
       new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: 0x0a2236, roughness: 0.08, metalness: 0.6 }),
+      makeWet(new THREE.MeshStandardMaterial({ color: 0x0a2236, roughness: 0.08, metalness: 0.6 }), 1),
     );
     lake.applyMatrix4(placement(hub, -46, 12, 0.05, new THREE.Vector3(26, 1, 17), 0.4));
     group.add(station, lake);
@@ -339,15 +345,21 @@ function planMonuments(layouts, hubs, isLand) {
  * @param {Array<{hub:string, at:number[]}>} landmarks
  * @param {(lat:number, lon:number) => boolean} isLand
  * @returns {{ colliders: Array<{origin:number[], radius:number, boxes:object[]}>, setNight: (n:number) => void,
- *   update: (time:number, carP:number[]) => void }}
+ *   update: (time:number, car:{p:number[], alt:number}, carPos:THREE.Vector3) => void }}
  */
 export function buildDistricts(scene, hubs, landmarks, isLand) {
   const night = { value: 0 };
-  const tex = roadTextures();
+  const asphalt = createAsphalt();
+  const tex = createRoadPaint(asphalt);
+  [asphalt.normal, asphalt.roughness].forEach((map) => map.repeat.set(3, 3));
   const roadMaterial = new THREE.MeshStandardMaterial({
-    map: tex.map, emissiveMap: tex.glow, emissive: 0xffffff, emissiveIntensity: 0, roughness: 0.82,
+    map: tex.map, emissiveMap: tex.glow, emissive: 0xffffff, emissiveIntensity: 0,
+    normalMap: asphalt.normal, normalScale: new THREE.Vector2(0.9, 0.9), roughnessMap: asphalt.roughness, roughness: 1,
     polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8,
   });
+  makeWet(roadMaterial, 0);
+  const lampVolumes = createLampVolumes();
+  const lawns = [];
   const railMaterial = new THREE.MeshStandardMaterial({ color: 0x6b6259, roughness: 0.7, metalness: 0.4, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 });
   const buildings = buildingMaterial(night);
   const lampGlow = new THREE.MeshBasicMaterial({ color: 0x000000 });
@@ -449,6 +461,7 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
     // Street lamps along the roads.
     const posts = [];
     const bulbs = [];
+    const cones = [];
     roads.forEach((line, r) => {
       let travelled = LAMP_SPACING / 2;
       for (let i = 1; i < line.length; i += 1) {
@@ -463,6 +476,7 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
         const n = line[i][1] + (dx / len) * side * (ROAD_WIDTH / 2 + 1.2);
         if (beaconGap(e, n) < 14) continue;
         posts.push(placement(hub, e, n, 0, new THREE.Vector3(0.22, 6.2, 0.22)));
+        cones.push(placement(hub, e, n, 6.25, UNIT_SCALE));
         bulbs.push(placement(hub, e, n, 6.2, new THREE.Vector3(0.9, 0.35, 0.9)));
       }
     });
@@ -470,6 +484,10 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
       group.add(instanced(unitBox, postMaterial, posts));
       const bulbMesh = instanced(unitBox, lampGlow, bulbs);
       bulbMesh.castShadow = false;
+      const coneMesh = instanced(lampVolumes.geometry, lampVolumes.material, cones);
+      Object.assign(coneMesh, { castShadow: false, receiveShadow: false, renderOrder: 12 });
+      coneMesh.userData.skipMirror = true;
+      group.add(coneMesh);
       group.add(bulbMesh);
     }
 
@@ -490,6 +508,13 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
     }
 
     group.add(setPieces(hub, rnd));
+    const zones = SET_PIECE_ZONES[hub.id] ?? [];
+    lawns.push({
+      hub,
+      plantable: (e, n) => boxes.every((b) => e < b.minE - 0.4 || e > b.maxE + 0.4 || n < b.minN - 0.4 || n > b.maxN + 0.4)
+        && zones.every((b) => rectGap(b, e, n) > 0) && beaconGap(e, n) > PAD_RADIUS && monumentGap(e, n) > 1 && neighbourGap(e, n) > 0
+        && roadGap(e, n) > ROAD_WIDTH / 2 + 0.7 && onLand(e, n),
+    });
     if (!site) {
       scene.add(group);
       return { origin: hub.p, radius: hub.radius, boxes };
@@ -504,19 +529,25 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
     return { origin: hub.p, radius: Math.max(hub.radius, farCorner + MONUMENT_REACH_MARGIN), boxes: [...boxes, ...site.boxes] };
   });
 
+  const grass = createGrass(scene, lawns, placement);
+
   return {
     colliders,
     /** @param {number} n 0 = day, 1 = night */
     setNight(n) {
       night.value = n;
       roadMaterial.emissiveIntensity = n * 0.7;
+      lampVolumes.material.uniforms.uPower.value = n * 0.9;
       lampGlow.color.setRGB(2.6 * n + 0.05, 2.0 * n + 0.05, 1.2 * n + 0.04);
       trafficParts.head.material.color.setRGB(0.9 + 3 * n, 0.9 + 2.7 * n, 0.85 + 2.1 * n);
       trafficParts.tail.material.color.setRGB(0.7 + 2.4 * n, 0.05, 0.05);
       monuments.setNight(n);
     },
     /** Move the traffic. Only the district the player is near is animated. */
-    update(time, carP) {
+    update(time, car, carPos) {
+      const carP = car.p;
+      lampVolumes.material.uniforms.uTime.value = time;
+      grass.update(time, car, carPos);
       // Instanced cities are not culled by the renderer, so skip the ones too far round the planet to see.
       groups.forEach(({ hub, group }) => { group.visible = arcDistance(carP, hub.p) < hub.radius + CITY_DRAW_DISTANCE; });
       for (const { hub, cars, fleet } of traffic) {

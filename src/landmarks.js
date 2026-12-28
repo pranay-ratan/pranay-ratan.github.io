@@ -66,12 +66,6 @@ export function buildLandmarks(scene, landmarks, hubs, categories) {
     const ring = new THREE.Mesh(new THREE.TorusGeometry(11, 0.32, 8, 72), new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(0.8) }));
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.25;
-    const pad = new THREE.Mesh(
-      new THREE.CircleGeometry(11, 48),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.025, depthWrite: false }),
-    );
-    pad.rotation.x = -Math.PI / 2;
-    pad.position.y = 0.16;
     const material = beamMaterial(color);
     const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, BEAM_HEIGHT, 16, 1, true), material);
     beam.position.y = BEAM_HEIGHT / 2;
@@ -82,7 +76,7 @@ export function buildLandmarks(scene, landmarks, hubs, categories) {
     gem.position.y = 9;
     const tag = label('beacon-label', color, [['beacon-kicker', categoryLabel], ['beacon-title', lm.title]]);
     tag.position.y = 16;
-    group.add(ring, pad, beam, gem, tag);
+    group.add(ring, beam, gem, tag);
     scene.add(group);
     return { lm, ring, gem, material, tag, world: group.position.clone(), phase: Math.random() * 6 };
   });

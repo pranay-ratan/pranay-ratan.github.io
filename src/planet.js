@@ -151,11 +151,11 @@ export function createPlanet(scene, renderer, { landTexture, hubs, lowDetail }) 
     keyDir.copy(moonDir).lerp(sun, sunWeight).normalize();
     const warm = smoothstep(0.02, 0.4, sunElevation);
     key.color.setRGB(1, 0.5 + 0.45 * warm, 0.24 + 0.64 * warm).lerp(MOONLIGHT, 1 - sunWeight);
-    key.intensity = 0.35 + sunWeight * (1.6 + 1.6 * warm);
+    key.intensity = 0.7 + sunWeight * (1.6 + 1.6 * warm);
     key.position.copy(carPos).addScaledVector(keyDir, 320);
     key.target.position.copy(carPos);
     hemi.position.copy(carUp);
-    hemi.color.setRGB(0.075 + 0.38 * day + 0.25 * twilight, 0.11 + 0.49 * day + 0.12 * twilight, 0.22 + 0.66 * day + 0.1 * twilight);
+    hemi.color.setRGB(0.17 + 0.285 * day + 0.25 * twilight, 0.24 + 0.36 * day + 0.12 * twilight, 0.44 + 0.44 * day + 0.1 * twilight);
     // Aerial haze gives distance between near and far objects; it thins out as the camera climbs.
     haze.color.setRGB(0.012 + 0.4 * day + 0.34 * twilight, 0.02 + 0.52 * day + 0.12 * twilight, 0.05 + 0.68 * day + 0.08 * twilight);
     haze.density = 0.0042 / (1 + cameraAltitude * 0.035);

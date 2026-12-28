@@ -6,11 +6,12 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 
 import { PROFILE, CATEGORIES, HUBS, LANDMARKS, SKILLS, TOUR_STOPS } from './data.js';
-import { PLANET_RADIUS, latLonToVec, vecToLatLon, headingVec, chartFrame } from './geo.js';
+import { PLANET_RADIUS, latLonToVec, vecToLatLon, headingVec, chartFrame, arcDistance } from './geo.js';
 import { createCarState, stepCar, resolveCollisions, nearestLandmark, autopilotDriveInput, clearRoofs } from './physics.js';
 import { loadLandRings, buildEarthData } from './earth.js';
 import { startTour, stepTour, skipStop, tourView } from './tour.js';
 import { timed, bootPhases } from './boot.js';
+import { createReflections } from './reflections.js';
 import { createGrade } from './grade.js';
 import { createPlanet, SUN_DIRECTION } from './planet.js';
 import { buildDistricts } from './districts.js';
@@ -37,6 +38,7 @@ const INTRO = Object.freeze({ lat: 40, lon: -133, bearing: 50, altitude: 1150 })
 const HERO_SHIFT = 0.23; // on wide screens the start screen frames the car this far right of centre, clear of the text
 const TOUR_ORBIT_RATE = 0.075; // radians a second the camera drifts round a parked car during the tour
 const TARGET_FRAME_MS = 1000 / 50;
+const REFLECTION_MIN_RATIO = 0.95; // below this render scale the machine is struggling: drop reflections first
 const RESTORE_FRAME_MS = 18.5; // just above a 60 Hz display's 16.7 ms, so quality can come back
 
 const $ = (id) => document.getElementById(id);
@@ -96,15 +98,16 @@ function createResolutionGovernor(renderer, composer) {
   return (dtMs) => {
     total += Math.min(dtMs, 100); // ignore one-off stalls (shader compile, returning to a background tab)
     frames += 1;
-    if (frames < 90) return;
+    if (frames < 90) return ratio;
     const average = total / frames;
     total = 0;
     frames = 0;
     const next = average > TARGET_FRAME_MS * 1.25 ? Math.max(0.6, ratio - 0.2) : average < RESTORE_FRAME_MS ? Math.min(max, ratio + 0.1) : ratio;
-    if (next === ratio) return;
+    if (next === ratio) return ratio;
     ratio = next;
     renderer.setPixelRatio(ratio);
     composer.setPixelRatio(ratio);
+    return ratio;
   };
 }
 
@@ -134,14 +137,16 @@ async function startGame() {
   composer.addPass(new RenderPass(scene, camera));
   const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth / 2, window.innerHeight / 2), 0.42, 0.55, 0.95);
   // Bloom smears one invalid pixel across the whole picture, so drop any before they reach it.
+  // Capping the rest keeps a sharp sun glint from swelling into a square flare.
   bloom.materialHighPassFilter.fragmentShader = bloom.materialHighPassFilter.fragmentShader.replace(
     'vec4 texel = texture2D( tDiffuse, vUv );',
-    'vec4 texel = texture2D( tDiffuse, vUv ); if (any(isnan(texel)) || any(isinf(texel))) texel = vec4(0.0);',
+    'vec4 texel = texture2D( tDiffuse, vUv ); if (any(isnan(texel)) || any(isinf(texel))) texel = vec4(0.0); texel = min(texel, vec4(5.0));',
   );
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
   composer.addPass(grade.pass);
   const govern = createResolutionGovernor(renderer, composer);
+  const reflections = isTouch ? null : createReflections(renderer, scene);
 
   const rings = await timed('Fetch and decode coastlines', loadLandRings);
   const earth = timed('Paint the globe', () => buildEarthData(rings, { width: isTouch ? 1024 : 2048 }));
@@ -366,6 +371,13 @@ async function startGame() {
     camera.updateProjectionMatrix();
   }
 
+  /** Compile every material in the background while the start screen is up, so no city stutters on first sight. */
+  function warmUp() {
+    renderer.setRenderTarget(composer.renderTarget2); // programs depend on where they draw to
+    renderer.compileAsync(scene, camera).catch((error) => console.warn('Shader warm-up was skipped.', error));
+    renderer.setRenderTarget(null);
+  }
+
   renderer.info.autoReset = false; // count every pass of a frame, not just the last
 
   function frame() {
@@ -374,7 +386,7 @@ async function startGame() {
     const rawDt = clock.getDelta();
     const dt = Math.min(rawDt, MAX_DT);
     const time = clock.elapsedTime;
-    govern(rawDt * 1000);
+    const renderScale = govern(rawDt * 1000);
 
     const { lat, lon } = vecToLatLon(car.p);
     const overLand = isLand(lat, lon);
@@ -424,7 +436,12 @@ async function startGame() {
     });
     nightLevel = lighting.night;
     districts.setNight(lighting.night);
-    districts.update(time, car.p);
+    districts.update(time, car, carPos);
+    const city = hubs.filter((h) => arcDistance(car.p, h.p) < h.radius + 60).sort((a, b) => a.radius - b.radius)[0] ?? null;
+    if (reflections) {
+      const strength = city && mode !== 'intro' && renderScale > REFLECTION_MIN_RATIO && !window.portfolioDebug?.off.reflections ? 1 - THREE.MathUtils.smoothstep(car.alt, 16, 38) : 0;
+      reflections.render(camera, up.clone().multiplyScalar(PLANET_RADIUS + ROAD_CLEARANCE), up, strength);
+    }
     renderer.toneMappingExposure = 1 + lighting.night * 0.45;
     roadster.update({
       speed: car.speed, steer: input.steer, flying: car.flying || hovering || mode === 'intro',
@@ -433,9 +450,10 @@ async function startGame() {
     beacons.update(time, car.p, camera, active?.id ?? null);
     hud.update(car, { activeId: active?.id ?? null, autopilotTarget, hovering, overLand });
 
-    grade.update({ time, dt, speed: car.speed, alt: car.alt, boost: input.boost && input.throttle > 0, night: lighting.night, aspect: camera.aspect });
+    grade.update({ time, dt, speed: car.speed, alt: car.alt, boost: input.boost && input.throttle > 0, night: lighting.night, aspect: camera.aspect, city: city?.id ?? null, camera, sun, daylight: lighting.day });
     if (booting) timed('First frame, shaders included', () => composer.render());
     else composer.render();
+    if (booting) warmUp();
     booting = false;
     labels.render(scene, camera);
     if (xray && mode === 'drive') {
@@ -463,6 +481,8 @@ async function startGame() {
     // Developer hook for inspecting and positioning the car from the console.
     window.portfolioDebug = {
       boot: bootPhases,
+      off: {}, // { reflections: true } skips that pass, to measure its cost
+      scene,
       get car() { return car; },
       teleport(latDeg, lonDeg, alt = 0, bearing = 0) {
         const p = latLonToVec(latDeg, lonDeg);

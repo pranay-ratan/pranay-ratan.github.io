@@ -110,7 +110,7 @@ void main() {
   float day = smoothstep(-0.1, 0.22, ndl);
   float twilight = smoothstep(-0.22, 0.0, ndl) * (1.0 - smoothstep(0.0, 0.32, ndl));
   vec3 sunCol = mix(vec3(1.0, 0.4, 0.15), vec3(1.0, 0.95, 0.88), smoothstep(0.0, 0.4, ndl)) * 2.6;
-  vec3 ambient = mix(vec3(0.011, 0.016, 0.036), vec3(0.2, 0.31, 0.5), day);
+  vec3 ambient = mix(vec3(0.034, 0.05, 0.1), vec3(0.2, 0.31, 0.5), day);
   float direct = max(ndl, 0.0) * day;
 
   // Ocean: animated wave normals, sun glitter and a fresnel sky reflection.

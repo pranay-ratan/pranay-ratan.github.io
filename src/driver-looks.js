@@ -86,9 +86,9 @@ export function createLooks(maps) {
     skin: skinMaterial(maps.skin),
     suit: new THREE.MeshPhysicalMaterial({
       map: maps.suit, vertexColors: true, roughness: 0.82, normalMap: weave, normalScale: new THREE.Vector2(0.35, 0.35), side: THREE.DoubleSide,
-      sheen: 0.35, sheenRoughness: 0.5, sheenColor: new THREE.Color(0.1, 0.1, 0.07),
+      sheen: 0.35, sheenRoughness: 0.5, sheenColor: new THREE.Color(0.07, 0.07, 0.08),
     }),
-    tee: new THREE.MeshPhysicalMaterial({ color: 0x17131a, roughness: 0.9, normalMap: weave, normalScale: new THREE.Vector2(0.18, 0.18), sheen: 0.3, sheenRoughness: 0.8 }),
+    tee: new THREE.MeshPhysicalMaterial({ color: 0xe9e8e4, roughness: 0.9, normalMap: weave, normalScale: new THREE.Vector2(0.18, 0.18), sheen: 0.3, sheenRoughness: 0.8 }),
     shoes: new THREE.MeshPhysicalMaterial({ map: maps.shoes, roughness: 0.42, clearcoat: 0.35, clearcoatRoughness: 0.3 }),
     eyes: new THREE.MeshPhysicalMaterial({ map: maps.eyes, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.02 }),
     brows: cutout(maps.brows),

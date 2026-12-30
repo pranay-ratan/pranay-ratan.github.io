@@ -24,16 +24,16 @@ HEIGHT = 1.79  # metres, soles to crown (before hair)
 
 # Shape files and how strongly each is applied.
 SHAPE = {
-    'caucasian-male-young': 0.8, 'asian-male-young': 0.2, 'universal-male-young-averagemuscle-averageweight': 1.0,
-    'universal-male-young-averagemuscle-minweight': 0.1, 'mouth-corner-puller': 0.38,
-    'head-round': 0.5, 'head-fat-incr': 0.22, 'l-cheek-volume-incr': 0.3, 'r-cheek-volume-incr': 0.3,
+    'caucasian-male-young': 0.8, 'asian-male-young': 0.2, 'universal-male-young-averagemuscle-averageweight': 0.55,
+    'universal-male-young-averagemuscle-minweight': 0.5, 'mouth-corner-puller': 0.38,
+    'head-round': 0.38, 'head-fat-incr': 0.06, 'l-cheek-volume-incr': 0.14, 'r-cheek-volume-incr': 0.14,
     'nose-width3-incr': 0.55, 'nose-point-width-incr': 0.5, 'nose-nostrils-width-incr': 0.4,
     'mouth-upperlip-volume-incr': 0.6, 'mouth-lowerlip-volume-incr': 0.6, 'mouth-upperlip-height-incr': 0.45, 'mouth-lowerlip-height-incr': 0.4,
     'eyebrows-trans-down': 0.25, 'l-ear-scale-incr': 0.2, 'r-ear-scale-incr': 0.2, 'l-ear-wing-incr': 0.3, 'r-ear-wing-incr': 0.3,
 }
-BLAZER_OLIVE = np.array([0.082, 0.08, 0.05])  # linear
-TROUSERS = np.array([0.22, 0.23, 0.4])  # multiplies the olive down to charcoal
-SKIN_TONE = np.array([0.35, 0.212, 0.142])  # linear; the source skin is shifted so its median lands here
+BLAZER_BLACK = np.array([0.011, 0.011, 0.0125])  # linear
+TROUSERS = np.array([0.8, 0.82, 0.88])  # multiplies the blazer's black
+SKIN_TONE = np.array([0.44, 0.28, 0.195])  # linear; the source skin is shifted so its median lands here
 IRIS_DARKEN = np.array([0.42, 0.4, 0.42])
 BROW_THICKEN = 5  # texture pixels
 FINGER_CURL = {1: 0.42, 2: 0.55, 3: 0.4}
@@ -342,8 +342,9 @@ for island, f in zip(islands, suit['faces']):
         suit_colour[[c[0] for c in f]] = TROUSERS
 
 hidden = suit['hidden'] | shoes['hidden']
-neckline = anchors['head'][1] - 0.024
-COLLAR_HEIGHT = 0.045  # the turned-down part of the turtleneck
+neckline = anchors['head'][1] - 0.074
+TEE_BACK = 0.02  # no tee is made behind this: the coat covers it there
+COLLAR_HEIGHT = 0.018  # the ribbed band of the crew neck
 
 # The eyes come with a clear cornea shell mapped to a transparent patch; the material's clearcoat does that job.
 eye_alpha = np.asarray(Image.open(BASE / 'brown_eye.png').convert('RGBA'))[..., 3]
@@ -362,7 +363,7 @@ def centre(f):
 
 
 def above_collar(p):
-    """Height over the turtleneck's top edge, which dips under the chin."""
+    """Height over the tee's neckline, which dips at the front."""
     return p[1] - (neckline - 0.034 * np.clip(p[2] / 0.06, -0.6, 1))
 
 
@@ -376,7 +377,7 @@ def is_skin(f):
 def is_tee(f):
     p = centre(f)
     straddles = min(above_collar(body_m[c[0]]) for c in f) < 0
-    return abs(p[0]) < 0.115 and anchors['torso'][1] + 0.03 < p[1] and straddles and (p[2] > -0.03 or above_collar(p) > -0.1)
+    return abs(p[0]) < 0.115 and anchors['torso'][1] + 0.03 < p[1] and straddles and p[2] > TEE_BACK
 
 
 skin_faces = [f for f in own_faces if is_skin(f)]
@@ -384,9 +385,9 @@ tee_faces = [f for f in own_faces if is_tee(f)]
 
 
 def tee_part():
-    """The turtleneck: just off the chest where the blazer is open, tucked under it at the sides, cut clean at the top."""
+    """The tee: just off the chest where the blazer is open, tucked under it at the sides, cut clean at the top."""
     height = above_collar(body_m.T)
-    lift = np.where(height < -0.075, np.interp(np.abs(body_m[:, 0]), [0.045, 0.085], [0.005, -0.014]), np.where(height < -COLLAR_HEIGHT, 0.004, 0.009))
+    lift = np.where(height < -0.03, np.interp(np.abs(body_m[:, 0]), [0.045, 0.085], [0.005, -0.014]), np.where(height < -COLLAR_HEIGHT, 0.004, 0.009))
     points, normals, weights = list(body_m + body_normals * lift[:, None]), list(body_normals), list(influence)
     cuts, faces = {}, []
 
@@ -504,7 +505,7 @@ grey = suit_texture.mean(2)
 cloth_detail = np.clip(grey / np.median(grey), 0.25, 2.2)[..., None] ** 1.3
 TEXTURES = {
     'skin': jpeg(np.clip(pale * skin_shift, 0, 0.9), 2048, 84),
-    'suit': jpeg(BLAZER_OLIVE * cloth_detail, 1024),
+    'suit': jpeg(BLAZER_BLACK * cloth_detail, 1024),
     'shoes': jpeg(linear(load_rgb(ASSETS / 'clothes/shoes04/shoes04_diffuse.png')), 512),
     'eyes': jpeg(eye_texture * (0.9 * (1 - iris) + IRIS_DARKEN * iris), 512, 90),
     'brows': cutout(ASSETS / 'eyebrows/eyebrow012/eyebrow012.png', 256, BROW_THICKEN),

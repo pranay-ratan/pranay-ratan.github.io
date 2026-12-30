@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  createCarState, stepCar, resolveCollisions, nearestLandmark, autopilotInput, autopilotDriveInput, roofAhead, clearRoofs,
+  createCarState, stepCar, resolveCollisions, nearestLandmark, autopilotInput, autopilotDriveInput, roofAhead, clearRoofs, groundUnder,
   speedScale, LIMITS,
 } from '../src/physics.js';
 import {
@@ -466,4 +466,29 @@ test('clearing a tower on the way in never touches it and still lands promptly',
   assert.ok(seconds < 30, `took ${seconds.toFixed(1)}s`);
   assert.equal(car.alt, 0);
   assert.ok(peak < 260, `peak ${peak.toFixed(0)}`);
+});
+
+const slopeDistrict = (rise) => ({ origin: DISTRICT.origin, radius: 300, boxes: [], ground: (_, n) => Math.max(0, (n - 20) * rise) });
+
+function driveNorth(district, seconds) {
+  let car = inDistrict(0, 0);
+  for (let t = 0; t < seconds; t += 1 / 60) {
+    car = resolveCollisions(stepCar(car, { ...IDLE, throttle: 1 }, 1 / 60, { floor: groundUnder(car.p, [district]) }), district);
+    assert.ok(car.alt >= groundUnder(car.p, [district]) - 1e-6, 'the car is never inside the slope');
+  }
+  return { car, n: sphereToLocal(district.origin, car.p)[1] };
+}
+
+test('the car drives up a gentle slope', () => {
+  const { car, n } = driveNorth(slopeDistrict(0.3), 4);
+  assert.ok(n > 60 && car.alt > 10, `n=${n} alt=${car.alt}`);
+});
+
+test('a steep face stops the car near its foot', () => {
+  const { car, n } = driveNorth(slopeDistrict(2), 6);
+  assert.ok(n < 23 && car.alt < 6, `n=${n} alt=${car.alt}`);
+});
+
+test('roofAhead sees slopes as well as buildings', () => {
+  assert.ok(roofAhead(inDistrict(0, 0, { flying: true }), [slopeDistrict(1)], 100) > 70);
 });

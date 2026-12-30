@@ -54,6 +54,9 @@ const RAILS = Object.freeze({
   beltT: rail([[-2.2, 1], [-1.25, 1], [-0.4, 0.52], [1.05, 0.34]]),
 });
 
+/** Panels bulge very slightly between their creases, so reflections flow across them like pressed metal: [first span, last span, metres]. */
+const CROWNS = Object.freeze([[3, 5, 0.014], [5, 8, 0.009], [8, 10, 0.012]]);
+
 const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 
 /** The eleven control points of the right half-section at station z, floor centre to top centre. */
@@ -82,13 +85,25 @@ function sectionControlPoints(z) {
   ];
 }
 
+/** Push a point of the section outward by its panel's crown: nothing at the creases, most in the middle. */
+function crowned([x, y], span, ctrl) {
+  const panel = CROWNS.find(([first, last]) => span >= first && span < last);
+  if (!panel) return [x, y];
+  const [ax, ay] = ctrl[panel[0]];
+  const [bx, by] = ctrl[panel[1]];
+  const width = Math.hypot(bx - ax, by - ay);
+  const t = Math.min(1, Math.hypot(x - ax, y - ay) / width);
+  const bulge = panel[2] * 4 * t * (1 - t);
+  return [x + ((by - ay) / width) * bulge, y - ((bx - ax) / width) * bulge];
+}
+
 /** Sample the right half-section as a polyline, with each point's span parameter (0..SPANS_PER_SIDE). */
 function sampleHalfSection(z, collapseToY) {
   const ctrl = sectionControlPoints(z);
   const points = [];
   for (let span = 0; span < SPANS_PER_SIDE; span += 1) {
     for (const t of SPAN_SAMPLES) {
-      const [x, y] = mix(ctrl[span], ctrl[span + 1], t);
+      const [x, y] = crowned(mix(ctrl[span], ctrl[span + 1], t), span, ctrl);
       points.push({ x, y: collapseToY ?? y, s: span + t });
     }
   }
@@ -122,15 +137,13 @@ function buildStations() {
 
 /**
  * Cut the wheel wells. Vertices inside an arch circle (on the body side only, below the ridge) are
- * marked to be pushed in to form the well. Every outside vertex that touches an inside one is slid onto
- * the circle itself, so the visible arch lip is a clean, true circle with no ragged edges.
- * Returns the marks; the caller pushes those vertices in after computing normals, so the lip keeps the
- * body panel's shading instead of blending into the well.
+ * marked, and the caller drops every triangle that uses one. Every outside vertex that touches an inside
+ * one is slid onto the circle itself, so the arch lip is a clean, true circle with no ragged edges.
  */
 function cutWheelArches(positions, spans, stationCount, ringCount) {
   const { front, rear, wellInnerX } = CAR_DIMENSIONS;
   const total = stationCount * ringCount;
-  const pushed = new Uint8Array(total);
+  const removed = new Uint8Array(total);
   for (const wheel of [front, rear]) {
     const dist = new Float32Array(total);
     const inside = new Uint8Array(total);
@@ -157,9 +170,9 @@ function cutWheelArches(positions, spans, stationCount, ringCount) {
         positions[v * 3 + 1] = wheel.y + (positions[v * 3 + 1] - wheel.y) * scale;
       }
     }
-    for (let v = 0; v < total; v += 1) if (inside[v]) pushed[v] = 1;
+    for (let v = 0; v < total; v += 1) if (inside[v]) removed[v] = 1;
   }
-  return pushed;
+  return removed;
 }
 
 /**
@@ -187,7 +200,7 @@ export function createBodyGeometry() {
       spans[i * ringCount + j] = src.s;
     }
   });
-  const wellVertices = cutWheelArches(positions, spans, stations.length, ringCount);
+  const removed = cutWheelArches(positions, spans, stations.length, ringCount);
 
   const indices = new Uint32Array((stations.length - 1) * ringCount * 6);
   let k = 0;
@@ -208,10 +221,12 @@ export function createBodyGeometry() {
   geometry.setAttribute('aSpan', new THREE.BufferAttribute(spans, 1));
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   geometry.computeVertexNormals();
-  wellVertices.forEach((marked, v) => {
-    if (marked) positions[v * 3] = Math.sign(positions[v * 3]) * CAR_DIMENSIONS.wellInnerX;
-  });
-  geometry.attributes.position.needsUpdate = true;
+  // Drop the panels inside the arches only now, so the lip keeps the smooth shading of the whole side.
+  const kept = [];
+  for (let i = 0; i < indices.length; i += 3) {
+    if (!removed[indices[i]] && !removed[indices[i + 1]] && !removed[indices[i + 2]]) kept.push(indices[i], indices[i + 1], indices[i + 2]);
+  }
+  geometry.setIndex(kept);
   geometry.computeBoundingSphere();
   return geometry;
 }

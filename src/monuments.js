@@ -3,7 +3,7 @@
 // origin; `planMonument` picks where it stands in the hub's chart so it never lands on a stop, a road or
 // water, and keeps out of the autopilot's way where it can.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { box, drum, strut, prism, wall, assemble } from './solids.js';
 
 /** Clear distance every monument tries to keep from each stop (beacon). */
 const STOP_GAP = 30;
@@ -24,58 +24,8 @@ const SEARCH_RADIUS = 60;
 const SEARCH_STEP = 2;
 const QUARTER_COS = Object.freeze([1, 0, -1, 0]);
 const QUARTER_SIN = Object.freeze([0, 1, 0, -1]);
-const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const TAU = Math.PI * 2;
 const SIGN_TEXT = 'GATEWAY OF THE NORTH';
-
-// ───────────────────────────── geometry helpers ─────────────────────────────
-
-/** Reduce any primitive to un-indexed position + normal so different primitives merge cleanly. */
-function plain(geometry) {
-  const flat = geometry.index ? geometry.toNonIndexed() : geometry;
-  Object.keys(flat.attributes).filter((name) => name !== 'position' && name !== 'normal').forEach((name) => flat.deleteAttribute(name));
-  if (!flat.attributes.normal) flat.computeVertexNormals();
-  return flat;
-}
-
-/** Box standing on y0. */
-const box = (w, h, d, x = 0, y0 = 0, z = 0) => new THREE.BoxGeometry(w, h, d).translate(x, y0 + h / 2, z);
-
-/** Upright cylinder or frustum standing on y0. */
-const drum = (rTop, rBottom, h, y0 = 0, sides = 16, x = 0, z = 0) => new THREE.CylinderGeometry(rTop, rBottom, h, sides).translate(x, y0 + h / 2, z);
-
-/** Thin round member between two points. */
-function strut(a, b, radius, sides = 5) {
-  const from = new THREE.Vector3(...a);
-  const span = new THREE.Vector3(...b).sub(from);
-  const length = span.length();
-  const geometry = new THREE.CylinderGeometry(radius, radius, length, sides, 1, true);
-  geometry.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(Y_AXIS, span.divideScalar(length)));
-  return geometry.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
-}
-
-/** Vertical prism: a plan outline of [x, z] points extruded upward from y0. */
-function prism(outline, y0, height) {
-  const shape = new THREE.Shape(outline.map(([x, z]) => new THREE.Vector2(x, -z)));
-  return new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(0, y0, 0);
-}
-
-/** Wall: an elevation drawn in x/y, extruded to `depth` and centred on z = 0. */
-function wall(shape, depth, curveSegments = 8) {
-  return new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments }).translate(0, 0, -depth / 2);
-}
-
-/** One mesh per material. `layers` is a list of [material, geometries]. */
-function assemble(layers) {
-  const group = new THREE.Group();
-  layers.forEach(([material, geometries]) => {
-    const mesh = new THREE.Mesh(mergeGeometries(geometries.map(plain)), material);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    group.add(mesh);
-  });
-  return group;
-}
 
 // ───────────────────────────── Vancouver: the five sails ─────────────────────────────
 
@@ -418,7 +368,7 @@ const centroid = (points) => points.reduce((sum, p) => [sum[0] + p[0] / points.l
 
 /**
  * Per hub: `bounds` [x0, x1, z0, z1] is the whole footprint, `solids` [x0, x1, z0, z1, height] are what the car
- * collides with, `plaza` is the building-free margin kept around it and `anchor` is where it would ideally stand.
+ * collides with, `paved` is ground without grass where that reaches beyond the bounds, `plaza` is the building-free margin kept around it and `anchor` is where it would ideally stand.
  */
 const MONUMENTS = Object.freeze({
   vancouver: {
@@ -457,7 +407,7 @@ function orient(spec, e, n, quarter) {
     const ns = [n + x0 * s - z0 * c, n + x1 * s - z1 * c];
     return { minE: Math.min(...es), maxE: Math.max(...es), minN: Math.min(...ns), maxN: Math.max(...ns), height };
   };
-  return { e, n, yaw: (quarter * Math.PI) / 2, bounds: toChart(spec.bounds), boxes: spec.solids.map(toChart), plaza: spec.plaza };
+  return { e, n, yaw: (quarter * Math.PI) / 2, bounds: toChart(spec.bounds), paved: toChart(spec.paved ?? spec.bounds), boxes: spec.solids.map(toChart), plaza: spec.plaza };
 }
 
 const overlaps = (a, b, margin) => a.minE - margin < b.maxE && a.maxE + margin > b.minE && a.minN - margin < b.maxN && a.maxN + margin > b.minN;
@@ -530,12 +480,13 @@ function siteCost(site, base, world, limit) {
  *   `stops` are this hub's own (first one first) and `otherStops` its neighbours'; `samples` are road and rail
  *   centre-line points to stay off; `zones` are rectangles already taken; each trip is a straight run of
  *   `length` units that ends at the stop `to`, having come from the direction of `from`.
+ *   `focus` is the stop to stand by and face, when it is not the first.
+ * @param {object} [spec] what to site, when it is not the hub's own monument
  * @returns {{ e:number, n:number, yaw:number, plaza:number, bounds:object, boxes:object[] } | null}
  */
-export function planMonument(hubId, world) {
-  const spec = MONUMENTS[hubId];
+export function planMonument(hubId, world, spec = MONUMENTS[hubId]) {
   if (!spec || !world.stops.length) return null;
-  const first = world.stops[0];
+  const first = world.focus ?? world.stops[0];
   const anchor = spec.anchor({ first, stops: world.stops });
   let best = null;
   for (let de = -SEARCH_RADIUS; de <= SEARCH_RADIUS; de += SEARCH_STEP) {
@@ -571,6 +522,8 @@ export function createMonuments() {
   return {
     /** @param {string} hubId @returns {THREE.Group|null} */
     build: (hubId) => (MONUMENTS[hubId] ? MONUMENTS[hubId].build(mat) : null),
+    /** @param {{ build: Function }} spec a campus building @returns {THREE.Group} */
+    buildSpec: (spec) => spec.build(mat),
     /** @param {number} n 0 = day, 1 = night */
     setNight(n) {
       lit.forEach(({ material, nightGlow }) => { material.emissiveIntensity = nightGlow * n; });

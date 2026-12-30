@@ -4,7 +4,11 @@
 import * as THREE from 'three';
 import { CAR_DIMENSIONS, DOOR } from './car-body.js';
 
-const PAINT_COLOR = 0xd6d8da; // satin off-white
+const PAINT = Object.freeze({ color: 0xd9dbde, metalness: 0.32, roughness: 0.42, clearcoat: 1, clearcoatRoughness: 0.035, envMapIntensity: 1.1 }); // pearl white under a deep clearcoat
+const ARCH_LIP = 0.011; // black edge around each wheel arch
+/** Behind the seats the glass covers the powertrain, so it is opaque there. */
+const SEE_THROUGH_FROM_Z = -0.72;
+const GLASS_TINT = 0.72; // share of the light the tinted glass stops
 const fl = (n) => n.toFixed(4);
 const { front, rear, cowlZ, noseZ, tailZ } = CAR_DIMENSIONS;
 
@@ -18,7 +22,7 @@ uniform float uThrust;
 varying float vSpan;
 varying vec3 vObj;
 
-struct Livery { float glass; float trim; float tail; float head; float amber; float seam; float accent; float port; };
+struct Livery { float glass; float trim; float tail; float head; float amber; float seam; float accent; float port; float frit; };
 
 float lvAbove(float edge, float x) {
   float w = fwidth(x) * 0.75 + 1e-5;
@@ -47,18 +51,18 @@ Livery livery() {
   // Black cladding: underbody, a sill that rises toward the tail, wheel wells, front and rear fascia.
   float lower = 1.0 - lvAbove(5.0, s);
   float underbody = 1.0 - lvAbove(2.4, s);
-  float cladLine = 0.25 + 0.42 * clamp((-0.3 - z) / 1.9, 0.0, 1.0) + 0.1 * clamp((z - 1.85) / 0.35, 0.0, 1.0);
+  float cladLine = 0.25 + 0.42 * clamp((-0.3 - z) / 1.9, 0.0, 1.0) + 0.05 * clamp((z - 1.85) / 0.35, 0.0, 1.0);
   float cladding = (1.0 - lvAbove(cladLine, y)) * lower;
-  float wellF = 1.0 - lvAbove(${fl(front.arch)}, length(vec2(z - ${fl(front.z)}, y - ${fl(front.y)})));
-  float wellR = 1.0 - lvAbove(${fl(rear.arch)}, length(vec2(z - ${fl(rear.z)}, y - ${fl(rear.y)})));
+  float wellF = 1.0 - lvAbove(${fl(front.arch + ARCH_LIP)}, length(vec2(z - ${fl(front.z)}, y - ${fl(front.y)})));
+  float wellR = 1.0 - lvAbove(${fl(rear.arch + ARCH_LIP)}, length(vec2(z - ${fl(rear.z)}, y - ${fl(rear.y)})));
   float well = max(wellF, wellR) * lvAbove(0.5, ax) * (1.0 - lvAbove(7.9, s));
-  float noseFascia = onNoseFace * (1.0 - lvAbove(0.405, y));
+  float noseFascia = onNoseFace * (1.0 - lvAbove(0.3, y));
   float tailFascia = onTailFace * (1.0 - lvAbove(0.64, y));
   float trim = max(max(max(underbody, cladding), well), max(noseFascia, tailFascia));
 
   // Headlights sit in a dark pocket on the facet between the hood panel edge (9) and the ridge (8).
   float pocketZone = lvAbove(8.06, s) * (1.0 - lvAbove(8.94, s));
-  float pocket = pocketZone * lvAbove(1.96, z);
+  float pocket = pocketZone * lvAbove(1.96, z) * (1.0 - onNoseFace);
   float head = (1.0 - lvAbove(0.011, lvSegment(vec2(ax, z), vec2(0.6, 2.1), vec2(0.7, 2.01)))) * pocketZone;
   // Full-width front light bar along the leading edge of the hood.
   float frontBar = onNoseFace * lvLine(y - 0.418, 0.008) * (1.0 - lvAbove(0.6, ax));
@@ -79,7 +83,9 @@ Livery livery() {
   }`).join('\n  ')}
   port *= onTailFace;
   float fins = onTailFace * (1.0 - lvAbove(0.47, y)) * lvLine(fract(ax * 5.0 + 0.5) - 0.5, 0.04);
-  float accent = max(ring * onTailFace, fins);
+  // Front intake: a shallow mesh of slats set into the nose fascia.
+  float slats = onNoseFace * lvAbove(0.19, y) * (1.0 - lvAbove(0.275, y)) * (1.0 - lvAbove(0.52, ax)) * lvLine(fract(y * 36.0) - 0.5, 0.12);
+  float accent = max(max(ring * onTailFace, fins), slats * 0.3);
 
   // Amber side marker on the shoulder crease behind the front wheel.
   float amber = (1.0 - lvAbove(0.05, abs(z - 0.9))) * lvLine(y - 0.728, 0.01) * lvAbove(0.9, ax);
@@ -90,9 +96,51 @@ Livery livery() {
   float handle = 1.0 - lvAbove(0.011, lvSegment(vec2(z, y), vec2(-0.45, 0.648), vec2(-0.31, 0.652)));
   float seam = max(shut, handle * lvAbove(0.5, ax)) * doorZone * (1.0 - trim);
 
-  return Livery(glass, trim, tail, head, amber, seam, accent, port);
+  float sideFrit = max(1.0 - smoothstep(7.03, 7.08, s), smoothstep(7.7, 7.75, s));
+  float topFrit = max(1.0 - smoothstep(8.3, 8.36, s), max(smoothstep(0.97, 1.0, z), lvLine(z + 0.1, 0.05)));
+  float frit = s < 8.0 ? sideFrit : topFrit;
+
+  return Livery(glass, trim, tail, head, amber, seam, accent, port, frit);
 }
 `;
+
+const SPAN_VARYINGS = Object.freeze([
+  ['#include <common>', '#include <common>\nattribute float aSpan;\nvarying float vSpan;\nvarying vec3 vObj;'],
+  ['#include <begin_vertex>', '#include <begin_vertex>\nvSpan = aSpan;\nvObj = position;'],
+]);
+const passSpans = (shader) => SPAN_VARYINGS.reduce((source, [from, to]) => source.replace(from, to), shader.vertexShader);
+
+/** Plain painted parts (wing, mirrors) in the same finish as the body. */
+export const createPanelPaint = () => new THREE.MeshPhysicalMaterial(PAINT);
+
+/**
+ * The tinted glass, drawn over the same skin as the paint: reflections at full strength on top of a
+ * darkened view of whatever is inside. The paint leaves a hole here.
+ */
+export function createGlassMaterial() {
+  const material = new THREE.MeshPhysicalMaterial({
+    color: 0x0b0806, metalness: 0, roughness: 0.03, ior: 1.5, specularColor: new THREE.Color(1, 0.9, 0.8), clearcoat: 1, clearcoatRoughness: 0.01, envMapIntensity: 0.95,
+    transparent: true, depthWrite: false,
+    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+  });
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, { uTail: { value: 0 }, uHead: { value: 0 }, uThrust: { value: 0 } });
+    shader.vertexShader = passSpans(shader);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${LIVERY_GLSL}`)
+      .replace('#include <color_fragment>', /* glsl */ `#include <color_fragment>
+        Livery lv = livery();
+        if (lv.glass < 0.5 || vObj.z < ${fl(SEE_THROUGH_FROM_Z)}) discard;`)
+      .replace('#include <opaque_fragment>', /* glsl */ `
+        float grazing = 1.0 - abs(dot(normal, normalize(vViewPosition)));
+        diffuseColor.a = mix(${fl(GLASS_TINT)}, 0.96, pow(grazing, 4.0));
+        // A printed black border hides where the glass is bonded to the body.
+        diffuseColor.a = max(diffuseColor.a, lv.frit);
+        gl_FragColor = vec4(outgoingLight, diffuseColor.a);`);
+  };
+  material.customProgramCacheKey = () => 'roadster-glass-v1';
+  return material;
+}
 
 /**
  * @returns {{ material: THREE.MeshPhysicalMaterial,
@@ -101,23 +149,21 @@ Livery livery() {
 export function createBodyMaterial() {
   const uniforms = { uTail: { value: 2.4 }, uHead: { value: 1.6 }, uThrust: { value: 0 } };
   const material = new THREE.MeshPhysicalMaterial({
-    color: PAINT_COLOR,
-    metalness: 0.4,
-    roughness: 0.4,
-    clearcoat: 0.35,
-    clearcoatRoughness: 0.25,
-    envMapIntensity: 1.1,
+    ...PAINT,
   });
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aSpan;\nvarying float vSpan;\nvarying vec3 vObj;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSpan = aSpan;\nvObj = position;');
+    shader.vertexShader = passSpans(shader);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${LIVERY_GLSL}`)
       .replace('#include <color_fragment>', /* glsl */ `#include <color_fragment>
         Livery lv = livery();
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.13, 0.085, 0.055), lv.glass);
+        if (lv.glass > 0.5 && vObj.z > ${fl(SEE_THROUGH_FROM_Z)}) discard; // the glass material draws this part
+        // Pearl: fine flakes that each catch the light a little differently, faded out before they could shimmer.
+        vec3 flakeCell = floor(vObj * 900.0);
+        float flake = fract(sin(dot(flakeCell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+        diffuseColor.rgb *= 1.0 + (flake - 0.5) * 0.16 * (1.0 - smoothstep(0.25, 1.0, fwidth(vObj.x + vObj.y + vObj.z) * 900.0));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012, 0.01, 0.009), lv.glass);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.014), lv.trim);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.21, 0.23), lv.accent);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.004), lv.port);
@@ -126,7 +172,7 @@ export function createBodyMaterial() {
         roughnessFactor = mix(roughnessFactor, 0.05, lv.glass);
         roughnessFactor = mix(roughnessFactor, 0.6, lv.trim);`)
       .replace('#include <metalnessmap_fragment>', /* glsl */ `#include <metalnessmap_fragment>
-        metalnessFactor = mix(metalnessFactor, 1.0, lv.glass);
+        metalnessFactor = mix(metalnessFactor, 0.6, lv.glass);
         metalnessFactor = mix(metalnessFactor, 0.1, lv.trim);
         metalnessFactor = mix(metalnessFactor, 0.9, lv.accent);`)
       .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
@@ -140,6 +186,6 @@ export function createBodyMaterial() {
           material.clearcoatRoughness = mix(material.clearcoatRoughness, 0.03, lv.glass);
         #endif`);
   };
-  material.customProgramCacheKey = () => 'roadster-livery-v8';
+  material.customProgramCacheKey = () => 'roadster-livery-v11';
   return { material, uniforms };
 }

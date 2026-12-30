@@ -2,7 +2,8 @@
 // Points +z, sits on y = 0.
 import * as THREE from 'three';
 import { createBodyGeometry, splitDoor, CAR_DIMENSIONS, DOOR } from './car-body.js';
-import { createBodyMaterial, REAR_THRUSTERS } from './car-paint.js';
+import { createBodyMaterial, createGlassMaterial, createPanelPaint, REAR_THRUSTERS } from './car-paint.js';
+import { createExterior, createMirror, createWheelWells } from './car-details.js';
 import { createHeadlightVolumes } from './volumes.js';
 import { createWheel } from './car-wheels.js';
 import { createCabin, createCabinMaterials } from './car-cabin.js';
@@ -13,7 +14,8 @@ const TAIL_GLOW = Object.freeze([[0.7, 0.81, -2.22], [-0.7, 0.81, -2.22], [0, 0.
 const HOVER_NOZZLES = Object.freeze([[0.76, 0.74], [-0.76, 0.74], [0.76, -0.8], [-0.76, -0.8]]);
 const MAX_STEER_ANGLE = 0.42;
 const JAMB_DEPTH = 0.07;
-const CABIN_LAMP = 2.2;
+const CONTACT_SHADOW = 0.85;
+const CABIN_LAMP = Object.freeze({ shut: 0.5, open: 2.2 });
 const WING = Object.freeze({ span: 1.72, chord: 0.34, stowedY: 0.932, lift: 0.3, z: -1.98 });
 
 function glowTexture() {
@@ -115,6 +117,26 @@ function makeWing(paint) {
   return { group, setDeploy };
 }
 
+/** The soft darkness right under a parked car, where hardly any sky reaches the ground. */
+function contactShadow() {
+  const canvas = document.createElement('canvas');
+  [canvas.width, canvas.height] = [128, 256];
+  const ctx = canvas.getContext('2d');
+  ctx.filter = 'blur(13px)';
+  ctx.fillRect(28, 32, 72, 192);
+  ctx.filter = 'blur(5px)';
+  [[32, 62], [82, 62], [30, 178], [82, 178]].forEach(([x, y]) => ctx.fillRect(x, y, 14, 24)); // the tyres
+  const { noseZ, tailZ } = CAR_DIMENSIONS;
+  const length = noseZ - tailZ;
+  const shadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.45, length * 1.33).rotateX(-Math.PI / 2).translate(0, 0.03, (noseZ + tailZ) / 2),
+    new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(canvas), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -10 }),
+  );
+  shadow.renderOrder = 6;
+  shadow.userData.skipMirror = true;
+  return shadow;
+}
+
 /**
  * Build the roadster.
  * @returns {{ root: THREE.Group, setDoor: (open:number) => void,
@@ -130,25 +152,28 @@ export function createRoadster() {
   const body = new THREE.Mesh(shell, paint.material);
   body.castShadow = true;
   body.receiveShadow = true;
-  const panelPaint = new THREE.MeshPhysicalMaterial({ color: 0xd6d8da, metalness: 0.4, roughness: 0.4, clearcoat: 0.35, clearcoatRoughness: 0.25 });
+  const panelPaint = createPanelPaint();
+  const glass = createGlassMaterial();
   const wing = makeWing(panelPaint);
 
-  // Driver's door and the cabin behind it. The cabin is only drawn while the door is ajar.
+  // Driver's door and the cabin behind it. Both are seen through the tinted glass.
   const cabinMaterials = createCabinMaterials();
   const cabin = createCabin(shell, cabinMaterials);
   const aroundDoor = (x, y, z) => x > DOOR.minX && z > DOOR.rearZ - 0.05 && z < DOOR.frontZ + 0.4; // not the nose and tail caps
   const jamb = new THREE.Mesh(edgeBand(shell, JAMB_DEPTH, aroundDoor), cabinMaterials.trim);
   cabin.group.add(jamb);
-  cabin.group.visible = false;
-  const door = createDoor(doorSkin, paint.material, cabinMaterials);
-  chassis.add(body, wing.group, cabin.group, door.pivot);
+  const door = createDoor(doorSkin, paint.material, glass, cabinMaterials);
+  chassis.add(createWheelWells(shell), createExterior(), createMirror(-1, panelPaint), new THREE.Mesh(shell, glass), body, wing.group, cabin.group, door.pivot);
+
+  door.panel.add(createMirror(1, panelPaint));
 
   /** @param {number} open 0 = shut, 1 = fully open */
   function setDoor(open) {
-    cabin.group.visible = open > 0.002;
-    cabinMaterials.light.value = Math.min(1, open * 2.5) * CABIN_LAMP;
+    cabinMaterials.light.value = THREE.MathUtils.lerp(CABIN_LAMP.shut, CABIN_LAMP.open, Math.min(1, open * 2.5));
     door.setOpen(open);
   }
+
+  setDoor(0);
 
   const glowMap = glowTexture();
   const headGlow = makeGlows(HEAD_GLOW, 0xcfe6ff, 0.26, glowMap);
@@ -194,6 +219,9 @@ export function createRoadster() {
     return flame;
   });
 
+  const contact = contactShadow();
+  root.add(contact);
+
   const volumes = createHeadlightVolumes();
   chassis.add(volumes.group);
 
@@ -226,6 +254,8 @@ export function createRoadster() {
     wing.setDeploy(deploy);
 
     thrust += ((flying ? 1 : 0) - thrust) * ease(6);
+    contact.material.opacity = CONTACT_SHADOW * (1 - thrust);
+    contact.visible = thrust < 0.98;
     hoverFlame.uniforms.uPower.value = thrust;
     hovers.forEach((f, i) => {
       f.visible = thrust > 0.02;

@@ -7,7 +7,7 @@ import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 
 import { PROFILE, CATEGORIES, HUBS, LANDMARKS, SKILLS, TOUR_STOPS } from './data.js';
 import { PLANET_RADIUS, latLonToVec, vecToLatLon, headingVec, chartFrame, arcDistance } from './geo.js';
-import { createCarState, stepCar, resolveCollisions, nearestLandmark, autopilotDriveInput, clearRoofs } from './physics.js';
+import { createCarState, stepCar, groundUnder, resolveCollisions, nearestLandmark, autopilotDriveInput, clearRoofs } from './physics.js';
 import { loadLandRings, buildEarthData } from './earth.js';
 import { startTour, stepTour, skipStop, tourView } from './tour.js';
 import { timed, bootPhases } from './boot.js';
@@ -17,7 +17,7 @@ import { createPlanet, SUN_DIRECTION } from './planet.js';
 import { buildDistricts } from './districts.js';
 import { buildLandmarks } from './landmarks.js';
 import { createRoadster } from './car.js';
-import { createDriver, playBoarding, boardingCamera } from './driver.js';
+import { createDriver, playBoarding, seatDriver, boardingCamera } from './driver.js';
 import { createControls, tiltSupported } from './controls.js';
 import { createHud, buildResume } from './hud.js';
 
@@ -29,10 +29,11 @@ const HOP_CEILING = 110; // just above the tallest tower
 const HOVER_HEIGHT = 1;
 const ROAD_CLEARANCE = 0.04;
 const ALTITUDE_SCALE_UNIT = 260; // the car is drawn larger the higher it flies, so it never becomes a speck
-// Parked facing the first beacon, just outside its ring on the side no road reaches, so the boarding
-// shot has clear ground all round the driver's door.
-const START_SPOT = Object.freeze({ hub: 'vancouver', at: [16.5, -1.5], bearing: 278 });
+// Parked on the forecourt of the SFU campus (campus.js), nose to the mountains, so the boarding shot has the
+// evening sun on the driver's side, the Academic Quadrangle behind it and clear ground all round the door.
+const START_SPOT = Object.freeze({ hub: 'vancouver', at: [23.5, 74], bearing: 0 });
 const CHASE_SHOT = Object.freeze({ pos: [0, 3.4, -9.5], look: [0, 1.2, 6], fov: 60 }); // the driving camera at rest, where the boarding shot ends
+const DRIVER_WAIT_MS = 2500; // how long the boarding scene waits for the driver's model to arrive
 const BOARDING_SKIP_AFTER = 0.6; // seconds before a key press may skip the boarding scene
 const INTRO = Object.freeze({ lat: 40, lon: -133, bearing: 50, altitude: 1150 });
 const HERO_SHIFT = 0.23; // on wide screens the start screen frames the car this far right of centre, clear of the text
@@ -159,7 +160,7 @@ async function startGame() {
   const roadster = timed('Loft the car body', createRoadster);
   scene.add(roadster.root);
   const driver = createDriver();
-  driver.group.visible = false;
+  seatDriver(driver);
   roadster.root.add(driver.group);
 
   const introP = latLonToVec(INTRO.lat, INTRO.lon);
@@ -263,12 +264,16 @@ async function startGame() {
   }
   $('open-xray').addEventListener('click', toggleXray);
 
+  let boardingRequested = false;
   let boardingTime = 0;
   let boardingFov = CHASE_SHOT.fov;
   let boardingFrozenAt = null; // set from the debug hook to hold the scene at one moment
 
   /** Cut from orbit to the car parked in Burnaby, where Pranay walks up and gets in. */
-  function beginDrive() {
+  async function beginDrive() {
+    if (mode !== 'intro' || boardingRequested) return;
+    boardingRequested = true;
+    await Promise.race([driver.ready, new Promise((resolve) => { setTimeout(resolve, DRIVER_WAIT_MS); })]);
     if (mode !== 'intro') return;
     const hub = hubs.find((h) => h.id === START_SPOT.hub);
     const spot = chartFrame(hub.p, START_SPOT.at[0], START_SPOT.at[1]).position;
@@ -285,7 +290,7 @@ async function startGame() {
   function finishBoarding() {
     mode = 'drive';
     roadster.setDoor(0);
-    driver.group.visible = false;
+    seatDriver(driver);
     labels.domElement.style.opacity = '';
     document.body.classList.remove('is-boarding');
     document.body.classList.add('is-driving');
@@ -400,7 +405,7 @@ async function startGame() {
       ? { ...planned, throttle: 0.5, accel: undefined, climb: 1, up: true, down: false, flyToggle: !car.flying }
       : planned;
     if (mode === 'drive') {
-      const stepped = stepCar(car, input, dt, { floor: overLand ? 0 : HOVER_HEIGHT });
+      const stepped = stepCar(car, input, dt, { floor: Math.max(overLand ? 0 : HOVER_HEIGHT, groundUnder(car.p, districts.colliders)) });
       // Hubs can overlap (Seattle sits inside Metro Vancouver's region), so check every district.
       car = districts.colliders.reduce((state, district) => resolveCollisions(state, district), stepped);
       if (autopilotTarget && car !== stepped) hopTime = AUTOPILOT_HOP_SECONDS;
@@ -453,7 +458,10 @@ async function startGame() {
     grade.update({ time, dt, speed: car.speed, alt: car.alt, boost: input.boost && input.throttle > 0, night: lighting.night, aspect: camera.aspect, city: city?.id ?? null, camera, sun, daylight: lighting.day });
     if (booting) timed('First frame, shaders included', () => composer.render());
     else composer.render();
-    if (booting) warmUp();
+    if (booting) {
+      warmUp();
+      driver.ready.then((loaded) => { if (loaded) warmUp(); });
+    }
     booting = false;
     labels.render(scene, camera);
     if (xray && mode === 'drive') {

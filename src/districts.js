@@ -1,5 +1,5 @@
 // City districts on the sphere: roads linking each hub's stops, skylines, trees, street lamps, a few
-// set pieces and one landmark monument per hub. Everything is laid out in the hub's flat "chart"
+// set pieces and one landmark monument per hub, plus the university campus. Everything is laid out in the hub's flat "chart"
 // coordinates (east, north) and then wrapped onto the planet, so roads, buildings and collision boxes
 // always agree.
 import * as THREE from 'three';
@@ -10,6 +10,9 @@ import { createLampVolumes } from './volumes.js';
 import { createGrass } from './grass.js';
 import { createTree, createTraffic } from './props.js';
 import { createMonuments, planMonument, rectGap } from './monuments.js';
+import { CAMPUS } from './campus.js';
+import { createMountains } from './mountains.js';
+import { RANGE, createGround } from './terrain.js';
 
 const UNIT_SCALE = new THREE.Vector3(1, 1, 1);
 const ROAD_WIDTH = 13;
@@ -18,7 +21,10 @@ const ROAD_STEP = 3;
 const LAMP_SPACING = 30;
 const BEACON_CLEARANCE = 22;
 const TRAFFIC_COLORS = Object.freeze([0xd9dde3, 0x2a2f38, 0x9a1c22, 0x1d3b6a, 0xc8a24a, 0x4a4f57]);
+const RANGE_REACH = Math.hypot(Math.max(-RANGE.minE, RANGE.maxE), RANGE.maxN); // from the hub to the range's far corner
 const TREE_CLEARANCE = 12;
+const TREE_LINE = 24; // no trees above this height
+const CHUNK = 64; // city instances are drawn in blocks this size, so blocks out of view cost nothing
 const SIGHTLINE_WIDTH = 13; // ground kept open between a monument and the stops people first see it from
 const SIGHTLINE_STOPS = 2;
 const TRAFFIC_STOP_GAP = 17; // traffic fades out this far from a beacon, and gives way to the player
@@ -34,7 +40,7 @@ const MONUMENT_REACH_MARGIN = 6;
 const RAIL_LINE = Object.freeze([[0, -78], [0, -40], [0, 0], [-10, 30], [-29, 78]]);
 /** Ground the set pieces below already occupy (hub chart rectangles), so monuments are sited clear of them. */
 const SET_PIECE_ZONES = Object.freeze({
-  vancouver: [{ minE: -130, maxE: 220, minN: 100, maxN: 240 }], // north shore mountains
+  vancouver: [{ minE: -130, maxE: 220, minN: 100, maxN: 270 }], // north shore mountains
   northbay: [{ minE: -3, maxE: 13, minN: -31, maxN: 35 }, { minE: -71, maxE: -21, minN: -7, maxN: 31 }], // station and train, lake
 });
 
@@ -197,6 +203,7 @@ function buildingMaterial(nightUniform) {
         vec2 slab = vec2(abs(vBldN.x) > 0.5 ? vBld.z : vBld.x, abs(vBldN.y) > 0.5 ? vBld.z : vBld.y);
         vec3 slabTex = texture2D(tConcrete, slab / 6.8 + vSeed).rgb;
         diffuseColor.rgb *= 0.62 + 0.75 * slabTex.b;
+        diffuseColor.rgb *= mix(0.5, 1.0, smoothstep(0.0, 4.5, vBld.y)); // the sky is hidden low between buildings
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03, 0.04, 0.055), win);`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.35 + 0.6 * slabTex.b, 0.08, win);')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
@@ -228,24 +235,23 @@ function instanced(geometry, material, matrices, colors) {
   return mesh;
 }
 
-/** Vancouver's north shore mountains, and North Bay's station, lake and passenger train. */
-function setPieces(hub, rnd) {
+/** The same as `instanced`, split by neighbourhood so the renderer can skip those out of sight. */
+function chunked(geometry, material, matrices, colors) {
+  const blocks = new Map();
+  matrices.forEach((m, i) => {
+    const key = [12, 13, 14].map((k) => Math.floor(m.elements[k] / CHUNK)).join();
+    blocks.set(key, [...(blocks.get(key) ?? []), i]);
+  });
+  return [...blocks.values()].map((members) => {
+    const mesh = instanced(geometry, material, members.map((i) => matrices[i]), members.map((i) => colors[i]));
+    mesh.frustumCulled = true;
+    return mesh;
+  });
+}
+
+/** North Bay's station, lake and passenger train. */
+function setPieces(hub) {
   const group = new THREE.Group();
-  if (hub.id === 'vancouver') {
-    const rock = new THREE.MeshStandardMaterial({ color: 0x232b38, roughness: 1, flatShading: true });
-    const snow = new THREE.MeshStandardMaterial({ color: 0xdfe6f0, roughness: 0.9, flatShading: true });
-    for (let i = 0; i < 16; i += 1) {
-      const e = -90 + i * 17 + rnd() * 8;
-      const n = 150 + rnd() * 34 - Math.abs(i - 8) * 3;
-      const h = 34 + rnd() * 38;
-      const r = 22 + rnd() * 16;
-      const peak = new THREE.Mesh(new THREE.ConeGeometry(r, h, 7).translate(0, h / 2, 0), rock);
-      peak.applyMatrix4(placement(hub, e, n, -1, new THREE.Vector3(1, 1, 1), rnd() * 3));
-      const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.34, h * 0.34, 7).translate(0, h * 0.835, 0), snow);
-      cap.applyMatrix4(placement(hub, e, n, -1, new THREE.Vector3(1, 1, 1), 0));
-      group.add(peak, cap);
-    }
-  }
   if (hub.id === 'northbay') {
     const steel = new THREE.MeshStandardMaterial({ color: 0xd8dde6, metalness: 0.7, roughness: 0.3 });
     const band = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 0.25, 0.2) });
@@ -308,6 +314,16 @@ function tripsInto(hub, places, near) {
   });
 }
 
+/** Site a hub's further buildings one after another, each by its own stop and clear of those already placed. */
+function planCampus(hubId, stops, world, monument) {
+  return (CAMPUS[hubId] ?? []).reduce((placed, spec) => {
+    const zones = [...world.zones, monument.bounds, ...placed.map((other) => other.bounds)];
+    const focus = stops.find((stop) => stop.id === spec.by)?.at;
+    const site = planMonument(hubId, { ...world, zones, focus }, spec);
+    return site ? [...placed, { ...site, spec }] : placed;
+  }, []);
+}
+
 /**
  * Where each hub's monument stands, keyed by hub id (null when no clear ground was found). Small hubs choose
  * first so a larger hub overlapping them plans around their pick, and every hub also keeps clear of its
@@ -323,18 +339,20 @@ function planMonuments(layouts, hubs, isLand) {
     const fromOther = (other, [e, n]) => sphereToLocal(hub.p, offsetOnSphere(other.hub.p, e, n));
     const taken = Object.values(sites).filter(Boolean);
     const land = landTest(hub, hubs, isLand, NESTED_HUB_MARGIN);
-    const site = planMonument(hub.id, {
+    const world = {
       stops: layout.stops.map((stop) => stop.at),
       otherStops: others.flatMap((other) => other.stops.map((stop) => fromOther(other, stop.at))).filter(near),
       samples: [...layout.samples, ...others.flatMap((other) => other.samples.map((sample) => fromOther(other, sample))).filter(near)],
       zones: SET_PIECE_ZONES[hub.id] ?? [],
       trips: tripsInto(hub, places, near),
       onLand: (e, n) => land(e, n) && taken.every((other) => arcDistance(offsetOnSphere(hub.p, e, n), other.p) > other.reach),
-    });
+    };
+    const site = planMonument(hub.id, world);
     if (!site) return { ...sites, [hub.id]: null };
+    const extras = planCampus(hub.id, layout.stops, world, site);
     const { minE, maxE, minN, maxN } = site.bounds;
     const p = offsetOnSphere(hub.p, (minE + maxE) / 2, (minN + maxN) / 2);
-    return { ...sites, [hub.id]: { ...site, p, reach: Math.hypot(maxE - minE, maxN - minN) / 2 + MONUMENT_REACH_MARGIN } };
+    return { ...sites, [hub.id]: { ...site, extras, p, reach: Math.hypot(maxE - minE, maxN - minN) / 2 + MONUMENT_REACH_MARGIN } };
   }, {});
 }
 
@@ -344,7 +362,7 @@ function planMonuments(layouts, hubs, isLand) {
  * @param {Array<{id:string, p:number[], radius:number}>} hubs
  * @param {Array<{hub:string, at:number[]}>} landmarks
  * @param {(lat:number, lon:number) => boolean} isLand
- * @returns {{ colliders: Array<{origin:number[], radius:number, boxes:object[]}>, setNight: (n:number) => void,
+ * @returns {{ colliders: Array<{origin:number[], radius:number, boxes:object[], ground?:(e:number, n:number) => number}>, setNight: (n:number) => void,
  *   update: (time:number, car:{p:number[], alt:number}, carPos:THREE.Vector3) => void }}
  */
 export function buildDistricts(scene, hubs, landmarks, isLand) {
@@ -373,6 +391,7 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
   const sites = planMonuments(layouts, hubs, isLand);
 
   const groups = [];
+  const slopes = []; // ground that rises, which the car drives on and the autopilot clears
 
   const colliders = layouts.map(({ hub, stops, roads, rail, samples }) => {
     const style = STYLES[hub.id];
@@ -380,15 +399,20 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
     const onLand = landTest(hub, hubs, isLand);
     const roadGap = (e, n) => samples.reduce((best, s) => Math.min(best, Math.hypot(s[0] - e, s[1] - n)), Infinity);
     const beaconGap = (e, n) => stops.reduce((best, s) => Math.min(best, Math.hypot(s.at[0] - e, s.at[1] - n)), Infinity);
+    const clearance = (e, n) => Math.min(roadGap(e, n), beaconGap(e, n));
+    const hasRange = hub.id === 'vancouver';
+    const groundHeight = hasRange ? createGround(clearance) : () => 0;
+    if (hasRange) slopes.push({ origin: hub.p, radius: RANGE_REACH, boxes: [], ground: groundHeight });
     // This hub's monument (a rectangle) and any neighbouring hub's monument that reaches into this district
     // (a circle in this hub's chart): buildings and trees keep out of both.
     const site = sites[hub.id];
-    const plaza = site ? site.plaza : 0;
+    const sitesHere = site ? [site, ...site.extras] : [];
     const neighbours = Object.entries(sites)
       .filter(([id, other]) => other && id !== hub.id)
       .map(([, other]) => ({ at: sphereToLocal(hub.p, other.p), reach: other.reach }))
       .filter((other) => Math.hypot(other.at[0], other.at[1]) < hub.radius + NEIGHBOUR_RANGE);
-    const monumentGap = (e, n) => (site ? rectGap(site.bounds, e, n) : Infinity);
+    const monumentGap = (e, n) => sitesHere.reduce((least, s) => Math.min(least, rectGap(s.bounds, e, n)), Infinity);
+    const onPlaza = (e, n, half) => sitesHere.some((s) => rectGap(s.bounds, e, n) < half + s.plaza);
     const views = site
       ? [...stops].sort((a, b) => Math.hypot(a.at[0] - site.e, a.at[1] - site.n) - Math.hypot(b.at[0] - site.e, b.at[1] - site.n)).slice(0, SIGHTLINE_STOPS)
       : [];
@@ -424,7 +448,7 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
         const crown = h > 34 ? h * (0.18 + rnd() * 0.2) : 0; // tall towers get a set-back crown
         const footprint = { minE: je - w / 2, maxE: je + w / 2, minN: jn - d / 2, maxN: jn + d / 2, height: h };
         footprints.push(footprint);
-        if (monumentGap(je, jn) < Math.max(w, d) / 2 + plaza || neighbourGap(je, jn) < Math.max(w, d) / 2 || inSightline(je, jn)) continue;
+        if (onPlaza(je, jn, Math.max(w, d) / 2) || neighbourGap(je, jn) < Math.max(w, d) / 2 || inSightline(je, jn) || groundHeight(je, jn) > 0) continue;
         matrices.push(placement(hub, je, jn, -0.2, new THREE.Vector3(w, h, d)));
         colors.push(color);
         boxes.push(footprint);
@@ -434,7 +458,7 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
         }
       }
     }
-    if (matrices.length) group.add(instanced(unitBox, buildings, matrices, colors));
+    group.add(...chunked(unitBox, buildings, matrices, colors));
 
     // Trees anywhere that is land, off the road and clear of buildings, beacons and monuments.
     const tree = createTree(style.tree);
@@ -449,14 +473,14 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
       const clear = footprints.every((b) => e < b.minE - 3 || e > b.maxE + 3 || n < b.minN - 3 || n > b.maxN + 3);
       if (!clear || roadGap(e, n) < ROAD_WIDTH / 2 + 3 || beaconGap(e, n) < BEACON_CLEARANCE || !onLand(e, n)) continue;
       const s = 0.55 + rnd() * 0.75;
-      const matrix = placement(hub, e, n, -0.1, new THREE.Vector3(s, s * (0.85 + rnd() * 0.4), s), rnd() * 6);
+      const matrix = placement(hub, e, n, groundHeight(e, n) - 0.1, new THREE.Vector3(s, s * (0.85 + rnd() * 0.4), s), rnd() * 6);
       planted += 1;
-      if (monumentGap(e, n) < TREE_CLEARANCE || neighbourGap(e, n) < TREE_CLEARANCE || inSightline(e, n)) continue;
+      if (groundHeight(e, n) > TREE_LINE || monumentGap(e, n) < TREE_CLEARANCE || neighbourGap(e, n) < TREE_CLEARANCE || inSightline(e, n)) continue;
       trees.push(matrix);
       const light = 0.78 + ((planted * 7) % 10) * 0.05;
       treeColors.push(new THREE.Color(light * (0.94 + ((planted * 3) % 5) * 0.05), light, light * 0.94));
     }
-    if (trees.length) group.add(instanced(tree.geometry, tree.material, trees, treeColors));
+    tree.forEach(({ geometry, material }) => group.add(...chunked(geometry, material, trees, treeColors)));
 
     // Street lamps along the roads.
     const posts = [];
@@ -507,12 +531,13 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
       traffic.push({ hub, cars, fleet });
     }
 
-    group.add(setPieces(hub, rnd));
+    group.add(setPieces(hub));
+    if (hasRange) group.add(createMountains(hub, groundHeight));
     const zones = SET_PIECE_ZONES[hub.id] ?? [];
     lawns.push({
       hub,
       plantable: (e, n) => boxes.every((b) => e < b.minE - 0.4 || e > b.maxE + 0.4 || n < b.minN - 0.4 || n > b.maxN + 0.4)
-        && zones.every((b) => rectGap(b, e, n) > 0) && beaconGap(e, n) > PAD_RADIUS && monumentGap(e, n) > 1 && neighbourGap(e, n) > 0
+        && zones.every((b) => rectGap(b, e, n) > 0) && beaconGap(e, n) > PAD_RADIUS && sitesHere.every((s) => rectGap(s.paved, e, n) > 0.6) && neighbourGap(e, n) > 0
         && roadGap(e, n) > ROAD_WIDTH / 2 + 0.7 && onLand(e, n),
     });
     if (!site) {
@@ -523,16 +548,21 @@ export function buildDistricts(scene, hubs, landmarks, isLand) {
     const monument = monuments.build(hub.id);
     monument.applyMatrix4(placement(hub, site.e, site.n, 0, UNIT_SCALE, site.yaw));
     group.add(monument);
+    site.extras.forEach((extra) => {
+      const building = monuments.buildSpec(extra.spec);
+      building.applyMatrix4(placement(hub, extra.e, extra.n, 0, UNIT_SCALE, extra.yaw));
+      group.add(building);
+    });
     scene.add(group);
     const { minE, maxE, minN, maxN } = site.bounds;
     const farCorner = Math.hypot(Math.max(Math.abs(minE), Math.abs(maxE)), Math.max(Math.abs(minN), Math.abs(maxN)));
-    return { origin: hub.p, radius: Math.max(hub.radius, farCorner + MONUMENT_REACH_MARGIN), boxes: [...boxes, ...site.boxes] };
+    return { origin: hub.p, radius: Math.max(hub.radius, farCorner + MONUMENT_REACH_MARGIN), boxes: [...boxes, ...sitesHere.flatMap((s) => s.boxes)] };
   });
 
   const grass = createGrass(scene, lawns, placement);
 
   return {
-    colliders,
+    colliders: [...colliders, ...slopes],
     /** @param {number} n 0 = day, 1 = night */
     setNight(n) {
       night.value = n;

@@ -12,7 +12,8 @@ Pranay Ratan's portfolio as a planet. Fly a roadster around a small Earth and la
 
 ## What is interesting in here
 
-- **No model files and no build step.** The car body is lofted from character lines, cities are planned by code (road network, lots, sightlines, monument sites), and the planet is a shader over public coastline data. The browser runs the source as written.
+- **One model file and no build step.** Everything is made by code except the driver (see [Credits](#credits)). The car body is lofted from character lines, cities are planned by code (road network, lots, sightlines, monument sites), the mountains are a height function ([`src/terrain.js`](src/terrain.js)), and the planet is a shader over public coastline data. The browser runs the source as written.
+- **SFU, modelled.** The drive starts outside the Academic Quadrangle. Convocation Mall has a space-frame roof you can drive under, and the Student Union Building's stair climbs behind its glass front ([`src/campus.js`](src/campus.js)).
 - **Six rendering techniques, all from code.**
   Instancing draws cities, forests, traffic and a field of grass that recycles its 6,084 tufts around the car ([`src/grass.js`](src/grass.js)). Normal and roughness maps are derived from generated height fields ([`src/surfaces.js`](src/surfaces.js)). Wet roads mirror the scene in the plane touching the ground under the car ([`src/reflections.js`](src/reflections.js)). Lamps and headlights cast visible cones ([`src/volumes.js`](src/volumes.js)), and one final pass adds sun shafts and a grade that changes with the city ([`src/grade.js`](src/grade.js)). Neon, windows and lights bloom.
 - **Physics on a sphere, as pure functions.** The car's state is a unit position and a unit tangent, moved along great circles ([`src/physics.js`](src/physics.js), [`src/geo.js`](src/geo.js)). There is no flat map underneath and no special case at the poles. Because a step never mutates its input, the same code drives the car, predicts its path in X-ray mode and runs in the tests.
@@ -53,7 +54,9 @@ No build step. three.js loads from jsDelivr, and the coastlines come from the pu
 | `src/earth.js`, `src/topo.js` | Load coastlines, paint the globe's data texture, answer "is this land?". |
 | `src/shaders.js`, `src/planet.js` | Ground, ocean, city lights, sky, atmosphere, clouds, lighting and car reflections. |
 | `src/districts.js`, `src/landmarks.js` | Roads, skylines, trees and lamps for each hub; beacons and labels. |
-| `src/car*.js` | The procedural roadster: faceted body, shader-drawn glass and light bars, wheels, pop-up wing, thrusters. |
+| `src/car*.js` | The procedural roadster: faceted body, pearl paint, tinted see-through glass, drilled brakes, pop-up wing, thrusters. |
+| `src/driver*.js`, `models/driver.glb` | The driver: walk, entry and seated poses solved with inverse kinematics; hair and glasses built in code. |
+| `scripts/build-driver.py` | Builds the driver's model and its measurements from MakeHuman's assets. |
 | `src/hud.js`, `src/controls.js`, `src/main.js` | HUD and mini-globe, input, and the main loop. |
 
 `lab.html` is a developer page that shows the car alone from several angles (`?view=N`, `?fly=1`, `?night=1`). Adding `?debug` to the main page exposes `portfolioDebug.teleport(lat, lon, altitude, bearing)` in the console.
@@ -83,3 +86,7 @@ Before committing a change to `src/` or `styles.css`, run `npm run stamp`. It ve
 3. On GitHub, open Settings → Pages → Deploy from branch → `main` / root.
 
 The site goes live at `https://pranay-ratan.github.io` (or `https://pranay-ratan.github.io/<repo>/`).
+
+## Credits
+
+The driver's body, clothes and skin start from [MakeHuman](https://github.com/makehumancommunity/makehuman) assets, released under CC0. `scripts/build-driver.py` shapes, dresses, poses and compresses them into one file.

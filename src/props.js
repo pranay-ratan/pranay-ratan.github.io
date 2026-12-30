@@ -21,53 +21,146 @@ function tint(geometry, color, shade = () => 1) {
   return geo;
 }
 
-/** Nudge vertices so tiers are ragged rather than perfect cones. The same point always moves the same way. */
-function roughen(geometry, amount, seed) {
-  const pos = geometry.attributes.position;
-  const noise = (x, y, z) => { const s = Math.sin(x * 12.9 + y * 78.2 + z * 37.7 + seed) * 43758.5; return s - Math.floor(s) - 0.5; };
-  for (let i = 0; i < pos.count; i += 1) {
-    const [x, y, z] = [pos.getX(i), pos.getY(i), pos.getZ(i)].map((v) => Math.round(v * 1000) / 1000);
-    const r = Math.hypot(x, z);
-    if (r < 0.05) continue;
-    pos.setXYZ(i, x + noise(x, y, z) * amount, y + noise(z, x, y) * amount * 0.7, z + noise(y, z, x) * amount);
+/** A flat spray of fir seen from above: a stem, side twigs that shorten toward the tip, needles on all of it. */
+function sprayTexture() {
+  const canvas = document.createElement('canvas');
+  [canvas.width, canvas.height] = [128, 256];
+  const ctx = canvas.getContext('2d');
+  const line = (x0, y0, x1, y1, width, shade) => {
+    ctx.strokeStyle = `rgb(${shade * 0.68}, ${shade}, ${shade * 0.5})`;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+  };
+  const twig = (x, y, angle, length, seed) => {
+    for (let d = 0; d < length; d += 2.6) {
+      const [px, py] = [x + Math.cos(angle) * d, y + Math.sin(angle) * d];
+      const needle = 11 * (1 - (d / length) * 0.45);
+      const shade = 120 + ((seed * 31 + d * 17) % 90);
+      [-0.75, 0.75].forEach((turn) => line(px, py, px + Math.cos(angle + turn) * needle, py + Math.sin(angle + turn) * needle, 2.3, shade));
+    }
+  };
+  for (let i = 0; i < 15; i += 1) {
+    const y = 244 - i * 15;
+    const length = 56 * Math.min(1, 0.45 + i * 0.16) * (1 - (i / 15) ** 2.2) + 6;
+    twig(64, y, -Math.PI / 2 + 1.02, length, i);
+    twig(64, y, -Math.PI / 2 - 1.02, length, i + 40);
   }
-  return geometry;
+  twig(64, 252, -Math.PI / 2, 236, 7);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+const FIR = Object.freeze({ height: 9.6, firstBranch: 1.1, whorls: 19, reach: 2.6 });
+
+/** One branch: a spray that leaves the trunk, sags under its own weight and lifts at the tip. */
+function firBranch(length, width, angle, y, shade) {
+  const card = new THREE.PlaneGeometry(width, length, 2, 2).translate(0, length / 2, 0);
+  const pos = card.attributes.position;
+  const normals = card.attributes.normal;
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i += 1) {
+    const x = pos.getX(i);
+    const t = pos.getY(i) / length;
+    pos.setXYZ(i, x, -length * (0.42 * t - 0.12 * t * t) - Math.abs(x) * 0.42, t * length);
+    normals.setXYZ(i, x * 0.4, 0.75, 0.75); // lit as part of one full crown, not as a flat card
+    colors.fill(shade * (0.42 + 0.68 * t), i * 3, i * 3 + 3);
+  }
+  card.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return card.rotateY(angle).translate(0, y, 0).toNonIndexed();
 }
 
 function conifer() {
-  const tiers = [[2.35, 3.6, 1.5], [1.95, 3.2, 3.1], [1.5, 2.8, 4.7], [1.05, 2.4, 6.2], [0.6, 1.9, 7.6]];
-  return mergeGeometries([
-    tint(new THREE.CylinderGeometry(0.17, 0.3, 2.6, 6).translate(0, 1.3, 0), 0x3b2b1f),
-    ...tiers.map(([r, h, y], i) => tint(roughen(new THREE.ConeGeometry(r, h, 11, 1).translate(0, y + h / 2, 0), 0.5, i * 7), 0x2c5a3c, (t) => 0.42 + 0.75 * t)),
-  ]);
-}
-
-function palm() {
-  const fronds = Array.from({ length: 9 }, (_, k) => {
-    // A long leaf that arches out and droops, folded slightly along its spine.
-    const leaf = new THREE.PlaneGeometry(1.05, 4.4, 2, 5).translate(0, 2.2, 0);
-    const pos = leaf.attributes.position;
-    for (let i = 0; i < pos.count; i += 1) {
-      const t = pos.getY(i) / 4.4;
-      const x = pos.getX(i) * Math.sin(Math.PI * Math.min(1, t * 0.92 + 0.1));
-      pos.setXYZ(i, x, 1.15 * Math.sin(t * 2.5) - t * t * 1.9 - Math.abs(x) * 0.45, t * 3.9);
-    }
-    const back = leaf.clone();
-    back.index.array.reverse(); // both faces, without a double-sided material
-    return [leaf, back].map((g) => tint(g.rotateY((k / 9) * Math.PI * 2 + (k % 2) * 0.12).translate(0, 8.9, 0), 0x4b8a3c, (t) => 0.55 + 0.5 * t));
+  const { height, firstBranch, whorls, reach } = FIR;
+  const branches = Array.from({ length: whorls }, (_, k) => {
+    const t = k / (whorls - 1);
+    const length = 0.35 + reach * (1 - t) ** 0.85;
+    const count = t > 0.8 ? 4 : 5;
+    return Array.from({ length: count }, (__, i) => {
+      const wobble = Math.sin(k * 12.9 + i * 78.2);
+      const reachHere = length * (1 + wobble * 0.2);
+      return firBranch(reachHere, reachHere * 0.78 + 0.3, ((i + (k % 2) * 0.5) / count) * Math.PI * 2 + wobble * 0.16, firstBranch + (height - firstBranch - 0.3) * t ** 0.92 + wobble * 0.26, 0.72 + 0.34 * t);
+    });
   }).flat();
-  const trunk = new THREE.CylinderGeometry(0.15, 0.27, 9, 7, 6).translate(0, 4.5, 0);
-  const pos = trunk.attributes.position;
-  for (let i = 0; i < pos.count; i += 1) pos.setX(i, pos.getX(i) + 0.5 * Math.sin((pos.getY(i) / 9) * Math.PI)); // a slight lean
-  return mergeGeometries([tint(trunk, 0x8a6b4c, (t) => 0.7 + 0.4 * t), ...fronds]);
+  return mergeGeometries(branches);
 }
 
-/** @param {'conifer'|'palm'} kind */
+const firTrunk = () => tint(new THREE.CylinderGeometry(0.03, 0.24, 9.2, 6, 1, true).translate(0, 4.6, 0), 0x3b2b1f);
+
+/** One palm frond: a stiff rib with long leaflets that shorten toward the tip. */
+function frondTexture() {
+  const canvas = document.createElement('canvas');
+  [canvas.width, canvas.height] = [128, 512];
+  const ctx = canvas.getContext('2d');
+  for (let i = 0; i < 62; i += 1) {
+    const t = i / 62;
+    const y = 470 - i * 7.3;
+    const length = 60 * Math.sin(Math.PI * Math.min(1, t * 0.86 + 0.14)) ** 0.7;
+    [-1, 1].forEach((side) => {
+      const shade = 128 + ((i * 47 + side * 13) % 70);
+      ctx.fillStyle = `rgb(${shade * 0.66}, ${shade}, ${shade * 0.34})`;
+      ctx.beginPath();
+      ctx.moveTo(64, y + 4);
+      ctx.quadraticCurveTo(64 + side * length * 0.6, y - 14, 64 + side * length, y - 30 - t * 26);
+      ctx.quadraticCurveTo(64 + side * length * 0.5, y - 22, 64, y - 4);
+      ctx.fill();
+    });
+  }
+  ctx.fillStyle = 'rgb(150, 140, 74)';
+  ctx.fillRect(61.5, 14, 5, 498);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+const PALM_HEIGHT = 9;
+
+/** A frond arching out of the crown: `lift` is how steeply it leaves it, 1 = nearly upright, 0 = hanging. */
+function palmFrond(length, angle, lift) {
+  const card = new THREE.PlaneGeometry(1.5, length, 2, 6).translate(0, length / 2, 0);
+  const pos = card.attributes.position;
+  const normals = card.attributes.normal;
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i += 1) {
+    const x = pos.getX(i);
+    const t = pos.getY(i) / length;
+    pos.setXYZ(i, x * 0.92, length * (lift * 0.85 * t - 0.72 * t * t) - Math.abs(x) * 0.5, length * (0.86 * t - 0.14 * t * t));
+    normals.setXYZ(i, x * 0.35, 0.85, 0.5);
+    colors.fill(0.5 + 0.6 * t, i * 3, i * 3 + 3);
+  }
+  card.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return card.rotateY(angle).translate(0, PALM_HEIGHT - 0.08, 0).toNonIndexed();
+}
+
+const palmCrown = () => mergeGeometries([[7, 1.05, 3.5], [8, 0.62, 4.1], [7, 0.1, 3.7]].flatMap(([count, lift, length], ring) => (
+  Array.from({ length: count }, (_, k) => palmFrond(length * (1 + 0.12 * Math.sin(k * 5.1 + ring)), ((k + ring * 0.4) / count) * Math.PI * 2, lift + 0.14 * Math.sin(k * 3.7)))
+)));
+
+function palmTrunk() {
+  const trunk = new THREE.CylinderGeometry(0.13, 0.25, PALM_HEIGHT, 8, 22).translate(0, PALM_HEIGHT / 2, 0);
+  const pos = trunk.attributes.position;
+  for (let i = 0; i < pos.count; i += 1) {
+    const y = pos.getY(i);
+    const ring = Math.round((y / PALM_HEIGHT) * 22) % 2 ? 1.12 : 0.94; // the scars of old fronds
+    pos.setXYZ(i, pos.getX(i) * ring + 0.5 * Math.sin((y / PALM_HEIGHT) * Math.PI), y, pos.getZ(i) * ring); // and a slight lean
+  }
+  return tint(trunk, 0x857059, (t) => 0.6 + 0.4 * t);
+}
+
+/**
+ * @param {'conifer'|'palm'} kind
+ * @returns {ReadonlyArray<{geometry: THREE.BufferGeometry, material: THREE.Material}>} the parts of one tree
+ */
 export function createTree(kind) {
-  return {
-    geometry: kind === 'palm' ? palm() : conifer(),
-    material: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true }),
-  };
+  const solid = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true });
+  const foliage = (map) => new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: 0.8, side: THREE.DoubleSide, alphaTest: 0.3, alphaToCoverage: true });
+  if (kind === 'palm') return [{ geometry: palmCrown(), material: foliage(frondTexture()) }, { geometry: palmTrunk(), material: solid }];
+  return [{ geometry: conifer(), material: foliage(sprayTexture()) }, { geometry: firTrunk(), material: solid }];
 }
 
 /** A side profile extruded across the car's width. */

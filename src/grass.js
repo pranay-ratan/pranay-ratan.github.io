@@ -8,22 +8,22 @@ const CELL = 0.82;
 const ACROSS = 78; // cells along each side of the field
 const MAX_ALTITUDE = 24;
 const TINTS = Object.freeze({ mumbai: [0.62, 0.55, 0.26], northbay: [0.24, 0.42, 0.2] });
-const DEFAULT_TINT = [0.27, 0.45, 0.2];
+const DEFAULT_TINT = [0.34, 0.44, 0.14];
 
 function tuftGeometry() {
-  const blades = [0, 1, 2, 3, 4].map((k) => {
-    const height = 0.3 + ((k * 7) % 5) * 0.05;
-    const blade = new THREE.PlaneGeometry(0.06, height, 1, 3).translate(0, height / 2, 0);
+  const blades = [0, 1, 2, 3, 4, 5, 6].map((k) => {
+    const height = 0.17 + ((k * 7) % 5) * 0.045;
+    const blade = new THREE.PlaneGeometry(0.034, height, 1, 2).translate(0, height / 2, 0);
     const pos = blade.attributes.position;
     const colors = new Float32Array(pos.count * 3);
     for (let i = 0; i < pos.count; i += 1) {
       const t = pos.getY(i) / height;
       pos.setX(i, pos.getX(i) * (1 - t * 0.9));
-      pos.setZ(i, t * t * 0.16);
+      pos.setZ(i, t * t * 0.1);
       colors.fill(0.35 + 0.85 * t, i * 3, i * 3 + 3);
     }
     blade.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    return blade.rotateY(k * 2.4).translate(Math.cos(k * 2.4) * 0.16, 0, Math.sin(k * 2.4) * 0.16);
+    return blade.rotateY(k * 2.4).translate(Math.cos(k * 2.4) * (0.08 + k * 0.045), 0, Math.sin(k * 2.4) * (0.08 + k * 0.045));
   });
   const geometry = mergeGeometries(blades);
   const normals = geometry.attributes.normal;

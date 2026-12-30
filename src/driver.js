@@ -12,7 +12,6 @@ const WALK = Object.freeze({ from: [1.95, -3.05], to: [1.3, -0.3], seconds: 2.5,
 const DOOR_OPEN = Object.freeze([0.15, 1.45]);
 const ENTER_AT = 2.6;
 const DOOR_CLOSE = Object.freeze([4.6, 5.5]);
-const HIDE_AT = 5.45; // once the door is down the glass hides him
 
 const STANCE = 0.6; // share of a stride a foot spends on the ground
 const FOOT_SPACING = 0.085;
@@ -147,12 +146,12 @@ function walkPose(t) {
 
 const [SEAT_X, SEAT_Y, SEAT_Z] = CABIN.hip;
 const ENTER = Object.freeze({
-  pelvis: [[0, STAND.pelvis], [0.5, [1.06, 0.8, -0.27]], [1.0, [0.56, 0.47, -0.19]], [1.35, [SEAT_X, SEAT_Y, SEAT_Z]]],
+  pelvis: [[0, STAND.pelvis], [0.5, [1.06, 0.8, -0.27]], [1.0, [0.56, 0.4, -0.3]], [1.35, [SEAT_X, SEAT_Y, SEAT_Z]]],
   yaw: [[0, WALK_YAW], [0.5, -0.45], [1.05, -0.2], [1.5, 0]],
-  pitch: [[0, 0], [0.5, 0.42], [1.0, 0.28], [1.55, -CABIN.recline]],
+  pitch: [[0, 0], [0.5, 0.42], [1.0, 0.12], [1.55, -CABIN.recline]],
   roll: [[0, 0], [0.5, 0.2], [1.0, 0.12], [1.4, 0]],
-  spine: [[0, 0], [0.5, 0.28], [1.2, 0.3], [1.75, 0]],
-  headPitch: [[0, 0], [0.45, 0.35], [1.25, 0.35], [1.8, 0.24]],
+  spine: [[0, 0], [0.5, 0.34], [1.1, 0.3], [1.65, 0]],
+  headPitch: [[0, 0], [0.45, 0.35], [1.25, 0.4], [1.8, 0.34]],
   headYaw: [[0, 0], [0.3, -0.6], [1.0, -0.25], [1.5, 0]],
   feet: [
     {
@@ -270,6 +269,12 @@ export function createDriver() {
   return createFigure();
 }
 
+/** Put him straight in the driver's seat with his hands on the wheel, for starts without the boarding scene. */
+export function seatDriver(driver) {
+  driver.group.visible = true;
+  applyPose(driver, enterPose(BOARDING_SECONDS - ENTER_AT));
+}
+
 /**
  * Pose the boarding scene at time t.
  * @param {ReturnType<typeof createFigure>} driver figure parented to the car
@@ -278,8 +283,8 @@ export function createDriver() {
  * @returns {boolean} true once the scene has finished
  */
 export function playBoarding(driver, setDoor, t) {
-  driver.group.visible = t < HIDE_AT;
-  if (driver.group.visible) applyPose(driver, t < ENTER_AT ? walkPose(t) : enterPose(t - ENTER_AT));
+  driver.group.visible = true;
+  applyPose(driver, t < ENTER_AT ? walkPose(t) : enterPose(t - ENTER_AT));
   setDoor(ramp(t, DOOR_OPEN) * (1 - ramp(t, DOOR_CLOSE)));
   return t >= BOARDING_SECONDS;
 }

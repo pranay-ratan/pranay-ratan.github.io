@@ -1,20 +1,20 @@
 // The cabin you see when the driver's door lifts: a dark liner on the inside of the body shell,
 // two bucket seats, a centre console, a dash with screens and a steering wheel. Everything is
-// baked in the car's own coordinates (metres, +z forward) and only drawn while the door is ajar,
-// because the glass is opaque from outside.
+// baked in the car's own coordinates (metres, +z forward),
+// seen through the tinted glass, and lit by a dome lamp that brightens as the door lifts.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { sectionOutline } from './car-body.js';
+import { sectionOutline, CAR_DIMENSIONS } from './car-body.js';
 
 /** Where the driver sits and what he reaches for. Shared with the boarding animation. */
 export const CABIN = Object.freeze({
   seatX: 0.38,
-  hip: Object.freeze([0.38, 0.33, -0.16]),
-  recline: 0.4,
+  hip: Object.freeze([0.38, 0.285, -0.16]),
+  recline: 0.47,
   floorY: 0.16,
   pedalZ: 0.5,
-  wheel: Object.freeze([0.38, 0.78, 0.22]),
+  wheel: Object.freeze([0.38, 0.76, 0.17]),
   wheelRadius: 0.15,
   wheelTilt: 0.35,
 });
@@ -71,15 +71,15 @@ const box = (w, h, d, radius) => new RoundedBoxGeometry(w, h, d, 3, radius);
 
 /** A bucket seat centred on x: cushion, reclined back with bolsters and a headrest, plus tan inserts. */
 function seatGeometries(x) {
-  const cushion = box(0.5, 0.13, 0.52, 0.045).rotateX(-0.12).translate(x, 0.2, -0.1);
-  const cushionBolsters = [-0.22, 0.22].map((dx) => box(0.09, 0.1, 0.5, 0.04).rotateX(-0.12).translate(x + dx, 0.25, -0.1));
+  const cushion = box(0.5, 0.09, 0.52, 0.04).rotateX(-0.12).translate(x, 0.19, -0.1);
+  const cushionBolsters = [-0.22, 0.22].map((dx) => box(0.09, 0.1, 0.5, 0.04).rotateX(-0.12).translate(x + dx, 0.225, -0.1));
   // The back is built upright with its base at the origin, then reclined and set behind the cushion.
-  const settle = (geometry) => geometry.rotateX(-CABIN.recline).translate(x, 0.22, -0.36);
+  const settle = (geometry) => geometry.rotateX(-CABIN.recline).translate(x, 0.19, -0.37);
   const back = settle(box(0.46, 0.62, 0.11, 0.045).translate(0, 0.31, 0));
   const backBolsters = [-0.21, 0.21].map((dx) => settle(box(0.08, 0.5, 0.14, 0.04).translate(dx, 0.3, 0.035)));
   const headrest = settle(box(0.24, 0.2, 0.1, 0.045).translate(0, 0.7, 0.01));
   const inserts = [
-    box(0.27, 0.03, 0.38, 0.012).rotateX(-0.12).translate(x, 0.257, -0.08),
+    box(0.27, 0.03, 0.38, 0.012).rotateX(-0.12).translate(x, 0.227, -0.08),
     settle(box(0.25, 0.4, 0.03, 0.012).translate(0, 0.32, 0.048)),
   ];
   return { leather: [cushion, ...cushionBolsters, back, ...backBolsters, headrest], accent: inserts };
@@ -112,13 +112,19 @@ function bulkheadGeometry(z, facing) {
   return geometry.translate(0, 0, z);
 }
 
-/** The body shell's own triangles between the bulkheads, drawn from the inside as the headliner, walls and floor. */
+/** Whether a skin vertex lies in a window (see the glass spans in car-paint.js). */
+const inWindow = (span, z) => z < CAR_DIMENSIONS.cowlZ && ((span >= 7 && span <= 7.8) || span > 8.24);
+
+/** The body shell's own solid panels between the bulkheads, drawn from the inside as the headliner, walls and floor. */
 function linerGeometry(shell) {
   const position = shell.attributes.position;
   const source = shell.index.array;
   const inCabin = (v) => position.getZ(v) >= REAR_BULKHEAD_Z - 0.03 && position.getZ(v) <= FRONT_BULKHEAD_Z + 0.03;
+  const span = shell.attributes.aSpan;
+  const glazed = (v) => inWindow(span.getX(v), position.getZ(v));
   const indices = [];
   for (let i = 0; i < source.length; i += 3) {
+    if (glazed(source[i]) && glazed(source[i + 1]) && glazed(source[i + 2])) continue;
     if (inCabin(source[i]) && inCabin(source[i + 1]) && inCabin(source[i + 2])) indices.push(source[i], source[i + 1], source[i + 2]);
   }
   const liner = new THREE.BufferGeometry();

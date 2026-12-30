@@ -29,6 +29,7 @@ export const LIMITS = Object.freeze({
   floorRise: 4,
   maxAltitude: 2200,
   carRadius: 2.2,
+  maxSlope: 0.7,        // steepest rise the car can drive up, about 35 degrees
   stopThreshold: 0.5,
   arriveDistance: 12,
 });
@@ -162,14 +163,42 @@ export function stepCar(state, input, dt, env = DEFAULT_ENV) {
 }
 
 /**
+ * Height of the ground under a point: above 0 only where a district has slopes.
+ * @param {number[]} p unit position
+ * @param {ReadonlyArray<{origin:number[], radius:number, ground?:(e:number, n:number) => number}>} districts
+ */
+export function groundUnder(p, districts) {
+  return districts.reduce((highest, { origin, radius, ground }) => (
+    ground && arcDistance(p, origin) <= radius ? Math.max(highest, ground(...sphereToLocal(origin, p))) : highest
+  ), 0);
+}
+
+const SLOPE_PROBE = 1.5; // the slope is measured over this distance
+
+/** Lift the car onto rising ground, or stop it against a face too steep to drive up. */
+function resolveSlope(state, district) {
+  const heightAt = (p) => groundUnder(p, [district]);
+  const height = heightAt(state.p);
+  if (state.alt >= height) return state;
+  const back = -Math.sign(state.speed) || 0;
+  const slope = back ? (height - heightAt(moveAlong(state.p, state.f, (back * SLOPE_PROBE) / PLANET_RADIUS).p)) / SLOPE_PROBE : 0;
+  if (slope <= LIMITS.maxSlope) return { ...state, alt: height };
+  const retreat = Math.min(SLOPE_PROBE, (height - state.alt) / slope);
+  const { p, f } = moveAlong(state.p, state.f, (back * retreat) / PLANET_RADIUS);
+  return { ...state, p, f, alt: Math.max(state.alt, heightAt(p)), speed: state.speed * -0.2 };
+}
+
+/**
  * Push the car out of any building it overlaps (only when below the roof). Boxes are in the district's
  * local chart coordinates. Returns the same state object when nothing was hit.
  * @param {Readonly<CarState>} state
- * @param {{origin:number[], radius:number, boxes:ReadonlyArray<{minE:number,maxE:number,minN:number,maxN:number,height:number}>}|null} district
+ * @param {{origin:number[], radius:number, boxes:ReadonlyArray<{minE:number,maxE:number,minN:number,maxN:number,height:number}>,
+ *   ground?:(e:number, n:number) => number}|null} district
  * @returns {CarState}
  */
 export function resolveCollisions(state, district) {
   if (!district || arcDistance(state.p, district.origin) > district.radius) return state;
+  if (district.ground) return resolveSlope(state, district);
   const r = LIMITS.carRadius;
   const start = sphereToLocal(district.origin, state.p);
   let e = start[0];
@@ -376,7 +405,7 @@ export function autopilotDriveInput(state, target) {
 const ROOF = Object.freeze({ margin: 8, sideMargin: 5, lookSeconds: 2.2, minLook: 40, maxLook: 280, step: 4, targetGap: 10, climbGain: 0.08 });
 
 /**
- * Height of the tallest building standing on the car's straight path within `reach` units, or 0.
+ * Height of the tallest building or slope on the car's straight path within `reach` units, or 0.
  * @param {Readonly<CarState>} state
  * @param {ReadonlyArray<{origin:number[], radius:number, boxes:ReadonlyArray<object>}>} districts
  * @param {number} reach
@@ -387,6 +416,7 @@ export function roofAhead(state, districts, reach) {
     if (arcDistance(state.p, district.origin) > district.radius + reach) continue;
     for (let d = 0; d <= reach; d += ROOF.step) {
       const [e, n] = sphereToLocal(district.origin, moveAlong(state.p, state.f, d / PLANET_RADIUS).p);
+      if (district.ground) tallest = Math.max(tallest, district.ground(e, n));
       for (const b of district.boxes) {
         if (b.height <= tallest) continue;
         const m = ROOF.sideMargin;

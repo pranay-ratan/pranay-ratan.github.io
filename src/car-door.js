@@ -7,10 +7,11 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 
 const PANEL_DEPTH = 0.055;
 const HINGE = Object.freeze([0.46, 1.2, 0]); // runs fore-aft just above the roof rail
+const WINDOW_FROM_SPAN = 7; // the beltline
 const SWING = 1.98; // radians at fully open: the sill edge ends up above head height
 
 /** Edges that belong to one triangle only, as [a, b] in that triangle's winding order. */
-function openEdges(geometry) {
+export function openEdges(geometry) {
   const index = geometry.index.array;
   const seen = new Map();
   for (let i = 0; i < index.length; i += 3) {
@@ -39,12 +40,16 @@ function innerSkin(geometry, depth) {
     normals.set([-normal.getX(v), -normal.getY(v), -normal.getZ(v)], v * 3);
   }
   const source = geometry.index.array;
-  const indices = new Uint32Array(source.length);
-  for (let i = 0; i < source.length; i += 3) indices.set([source[i], source[i + 2], source[i + 1]], i);
+  const glazed = (v) => geometry.attributes.aSpan.getX(v) >= WINDOW_FROM_SPAN;
+  const indices = [];
+  for (let i = 0; i < source.length; i += 3) {
+    if (glazed(source[i]) && glazed(source[i + 1]) && glazed(source[i + 2])) continue; // the window stays clear
+    indices.push(source[i], source[i + 2], source[i + 1]);
+  }
   const inner = new THREE.BufferGeometry();
   inner.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   inner.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  inner.setIndex(new THREE.BufferAttribute(indices, 1));
+  inner.setIndex(indices);
   return inner;
 }
 
@@ -83,10 +88,11 @@ function doorCardGeometries() {
 /**
  * @param {THREE.BufferGeometry} skin the door's outer skin, in the car's coordinates
  * @param {THREE.Material} paint the body paint
+ * @param {THREE.Material} glass the window glass
  * @param {object} materials cabin materials from createCabinMaterials()
- * @returns {{ pivot: THREE.Group, setOpen: (open:number) => void }}
+ * @returns {{ pivot: THREE.Group, panel: THREE.Group, setOpen: (open:number) => void }} hang parts that lift with the door on `panel`
  */
-export function createDoor(skin, paint, materials) {
+export function createDoor(skin, paint, glass, materials) {
   const pivot = new THREE.Group();
   pivot.position.set(...HINGE);
   const panel = new THREE.Group();
@@ -97,7 +103,6 @@ export function createDoor(skin, paint, materials) {
   outer.castShadow = true;
   outer.receiveShadow = true;
 
-  // Everything behind the skin is hidden while the door is shut.
   const lining = new THREE.Group();
   const backing = mergeGeometries([innerSkin(skin, PANEL_DEPTH).toNonIndexed(), edgeBand(skin, PANEL_DEPTH)]);
   lining.add(new THREE.Mesh(backing, materials.trim));
@@ -106,13 +111,11 @@ export function createDoor(skin, paint, materials) {
     lining.add(new THREE.Mesh(mergeGeometries(list.map((g) => (g.index ? g.toNonIndexed() : g))), materials[key]));
   });
   lining.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-  lining.visible = false;
-  panel.add(outer, lining);
+  panel.add(outer, new THREE.Mesh(skin, glass), lining);
 
   /** @param {number} open 0 = shut, 1 = fully raised */
   function setOpen(open) {
-    lining.visible = open > 0.002;
     pivot.rotation.z = SWING * open;
   }
-  return { pivot, setOpen };
+  return { pivot, panel, setOpen };
 }
